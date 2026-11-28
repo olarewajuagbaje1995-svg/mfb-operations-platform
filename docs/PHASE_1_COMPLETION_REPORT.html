@@ -1,0 +1,371 @@
+<title>Phase 1 Completion Report</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Libre+Baskerville:wght@700&display=swap">
+<style>
+:root {
+  --font-display: "Libre Baskerville", Georgia, serif;
+  --font-body: "Inter", system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --bg: #ffffff;
+  --fg: #17222a;
+  --surface: #f1f4f7;
+  --border: #cfd6dd;
+  --accent: #0b6e4f;
+  --accent-hover: #095a40;
+  --muted: #5b6670;
+  --ink: #0f1722;
+  --success: #15803d;
+  --success-bg: #ecf7ee;
+  --warning: #b45309;
+  --warning-bg: #fdf3e3;
+  --danger: #b91c1c;
+  --radius: 8px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b1118;
+    --fg: #eef2f5;
+    --surface: #131b24;
+    --border: #303c47;
+    --accent: #34d399;
+    --accent-hover: #2fb17f;
+    --muted: #94a3b8;
+    --ink: #f8fafc;
+    --success: #4ade80;
+    --success-bg: #082210;
+    --warning: #fbbf24;
+    --warning-bg: #2a1807;
+    --danger: #fb7185;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0b1118;
+  --fg: #eef2f5;
+  --surface: #131b24;
+  --border: #303c47;
+  --accent: #34d399;
+  --accent-hover: #2fb17f;
+  --muted: #94a3b8;
+  --ink: #f8fafc;
+  --success: #4ade80;
+  --success-bg: #082210;
+    --warning: #fbbf24;
+    --warning-bg: #2a1807;
+    --danger: #fb7185;
+  color-scheme: dark;
+}
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-body);
+  margin: 0;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  padding-block: 24px;
+  line-height: 1.6;
+  font-size: 15px;
+}
+.wrap {
+  max-width: 44rem;
+  margin: 0 auto;
+}
+h1, h2, h3 {
+  font-family: var(--font-display);
+  margin: 0 0 12px 0;
+  line-height: 1.25;
+  text-wrap: balance;
+}
+h1 {
+  font-size: 28px;
+  letter-spacing: -0.01em;
+}
+h2 {
+  font-size: 20px;
+  margin-top: 34px;
+  border-bottom: 2px solid var(--border);
+  padding-bottom: 6px;
+}
+h3 { font-size: 16px; margin-top: 22px; color: var(--accent); }
+p { margin: 0 0 12px 0; }
+a { color: var(--accent); text-decoration: underline; }
+strong { color: var(--ink); }
+
+/* Header band */
+.topband {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px 20px 16px 20px;
+  margin-bottom: 26px;
+}
+.eyebrow {
+  font-size: 12px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 8px 0;
+  font-weight: 600;
+}
+.pill {
+  display: inline-block;
+  background: var(--success-bg);
+  color: var(--success);
+  border: 1px solid;
+  border-color: rgba(21, 128, 61, 0.35);
+  border-radius: 999px;
+  padding: 2px 12px;
+  font-size: 12.5px;
+  font-weight: 600;
+  margin-left: 12px;
+}
+/* dark variant handled via token colors already */
+
+/* Stop rule callout */
+.stopbox {
+  background: var(--warning-bg);
+  border: 1px solid;
+  border-color: rgba(180, 83, 9, 0.35);
+  color: var(--fg);
+  border-radius: var(--radius);
+  padding: 14px 16px;
+  margin-bottom: 26px;
+}
+.stopbox strong { color: var(--warning); }
+
+.meta {
+  color: var(--muted);
+  font-size: 13px;
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 10px;
+  margin-bottom: 26px;
+}
+.meta b { color: var(--ink); }
+
+/* Stat tiles */
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
+  gap: 14px;
+  margin-bottom: 26px;
+}
+.tile {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px;
+  background: var(--surface);
+  min-width: 0;
+}
+.tile .t-value {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ink);
+  margin-bottom: 4px;
+}
+.tile .t-label {
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.4;
+}
+
+/* Tables */
+.table-wrap {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  margin-bottom: 22px;
+}
+table {
+  border-collapse: collapse;
+  width: 100%;
+  font-size: 13px;
+  min-width: 0;
+}
+th, td {
+  text-align: left;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+th {
+  background: var(--surface);
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 11.5px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+tr:last-child td { border-bottom: none; }
+tr:nth-child(even) td { background: rgba(0,0,0,0.02); }
+:root[data-theme="dark"] tr:nth-child(even) td { background: rgba(255,255,255,0.02); }
+
+/* Code */
+pre.code {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  overflow-x: auto;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  line-height: 1.5;
+  margin: 10px 0 18px 0;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+pre.code code { font-family: inherit; font-size: inherit; color: var(--fg); }
+
+/* Steps */
+ol.steps { margin: 8px 0 22px 0; padding-left: 22px; }
+ol.steps li { margin-bottom: 10px; }
+ol.steps li b { color: var(--accent); }
+
+ul.tight { margin: 6px 0 16px 0; padding-left: 20px; }
+ul.tight li { margin-bottom: 6px; }
+
+.tag {
+  display: inline-block;
+  font-size: 11.5px;
+  font-weight: 600;
+  border-radius: 4px;
+  padding: 1px 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--ink);
+}
+
+.foot {
+  margin-top: 34px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  color: var(--muted);
+  font-size: 12.5px;
+}
+</style>
+
+<div class="wrap">
+
+  <div class="topband">
+    <p class="eyebrow">MFB Operations Platform &middot; Database Foundation &amp; Security</p>
+    <h1>Phase 1 Completion Report <span class="pill">COMPLETE</span></h1>
+  </div>
+
+  <div class="stopbox">
+    <strong>STOP &mdash; Phase 1 is complete.</strong> No Phase 2 UI or external provider calls
+    (Paystack / Flutterwave / Monnify adapters, sandbox calls, n8n outbox webhooks) until explicit
+    Phase 2 approval is given.
+  </div>
+
+  <div class="meta">
+    <b>Repository:</b> C:\dev\mfb-platform\mfb-operations-platform &nbsp;|&nbsp;
+    <b>Branch:</b> main &nbsp;|&nbsp;
+    <b>Date:</b> 2026-11-28 &nbsp;|&nbsp;
+    <b>Database:</b> Supabase (PostgreSQL) &mdash; apply manually via SQL Editor (Supabase CLI unavailable)
+  </div>
+
+  <h2>1. Verification gates &mdash; all passed</h2>
+  <div class="tiles">
+    <div class="tile">
+      <div class="t-value">18 / 18</div>
+      <div class="t-label">unit tests passing (vitest v5.1.2, 2 files)</div>
+    </div>
+    <div class="tile">
+      <div class="t-value">clean</div>
+      <div class="t-label">tsc --noEmit (exit 0)</div>
+    </div>
+    <div class="tile">
+      <div class="t-value">ok</div>
+      <div class="t-label">npm run build (exit 0, 2168 modules)</div>
+    </div>
+  </div>
+
+  <h2>2. Files changed or created in Phase 1</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th style="width:34%">File</th><th>What it does</th><th style="width:22%">Status</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>supabase/migrations/0001_baseline_existing_schema.sql</code></td><td>Baseline of existing Supabase schema: 4 tables confirmed via REST API (loan_products, faq_items, about_page_content, management_team); 13 RLS-blocked tables documented with hypothesized columns marked TODO; placeholder RLS policies; existing singular repayment_schedule / audit_log / repayments noted.</td><td><span class="tag">Written</span></td></tr>
+        <tr><td><code>supabase/migrations/0002_core_banking_foundation.sql</code></td><td>24 new tables (disbursements, disbursement_approvals, payment_transactions, bank_directory, payment_provider_configs non-secret metadata, bank_account_verifications, repayment_schedules, repayment_installments, repayments, repayment_allocations, repayment_reversals, collections_assignments, collections_logs, promise_to_pay, notification_logs, chart_of_accounts, journal_entries, ledger_entries, expenses, bank_transactions, reconciliation_records, daily_portfolio_snapshots, report_generation_logs, audit_logs, webhook_events, eod_processing_logs, role_permissions); helper functions mfb_has_role / mfb_is_platform_admin; posted-journal immutability trigger; RLS on all tables; maker-checker CHECK constraint; idempotency keys; integer kobo amounts.</td><td><span class="tag">Written</span></td></tr>
+        <tr><td><code>supabase/functions/manage-staff-user/index.ts</code></td><td>CORS tightened: ALLOWED_ORIGINS comma-separated env list with deny-all safe fallback; Vary: Origin; service_role key remains server-side only.</td><td><span class="tag">Edited</span></td></tr>
+        <tr><td><code>.env.example</code></td><td>Env var names and safe placeholders only; N8N_WEBHOOK_SECRET commented server-side only; VITE_DEFAULT_ORG_SLUG / VITE_ORG_SLUG with demo-mfb fallback.</td><td><span class="tag">Created</span></td></tr>
+        <tr><td>ContactForm.tsx, ApplyPage.tsx, ComplaintPages.tsx, ContactPage.tsx, ProductsPage.tsx</td><td>Hardcoded <code>demo-mfb</code> replaced with <code>import.meta.env.VITE_DEFAULT_ORG_SLUG ?? 'demo-mfb'</code> (existing DB rows preserved via fallback).</td><td><span class="tag">Edited</span></td></tr>
+        <tr><td>package.json + src/utils/loanCalculator.test.ts + src/schemas/application.test.ts</td><td><code>test: vitest run</code> script; 6 loan-calculator tests + 12 schema tests, all passing.</td><td><span class="tag">Created / Edited</span></td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>3. Exact SQL migration steps &mdash; apply manually via Supabase SQL Editor</h2>
+  <p>The Supabase CLI is unavailable, so migrations must be applied by pasting the file contents into the
+  Supabase Dashboard &rarr; SQL Editor. Apply to a <strong>staging copy first</strong> &mdash; not production.</p>
+
+  <ol class="steps">
+    <li><b>Open the SQL Editor.</b> In the Supabase Dashboard, confirm the correct project is selected in the
+        project switcher (top-left).</li>
+    <li><b>Run the baseline first.</b> Copy the <strong>entire contents</strong> of
+        <code>supabase/migrations/0001_baseline_existing_schema.sql</code> into the SQL Editor and run it.
+        It uses <code>create table if not exists</code>, so re-running is safe. Review the columns marked
+        <i>HYPOTHESIZED</i> &mdash; the 13 RLS-blocked tables could not be introspected; verify them with
+        service_role / direct DB access before production.</li>
+    <li><b>Run the core banking foundation.</b> Copy the <strong>entire contents</strong> of
+        <code>supabase/migrations/0002_core_banking_foundation.sql</code> into the SQL Editor and run it.
+        Tables are ordered A&ndash;G so foreign keys reference tables created earlier in the same file.</li>
+    <li><b>Confirm RLS is enabled on every table:</b></li>
+  </ol>
+
+  <pre class="code"><code>SELECT tablename, rowsecurity
+FROM pg_tables
+WHERE schemaname = 'public'
+ORDER BY tablename;</code></pre>
+
+  <ol class="steps" start="5">
+    <li><b>Reconcile naming conflicts</b> before applying to production (see Section 4):
+        <code>repayment_schedule</code> (singular, live) vs <code>repayment_schedules</code> (plural, new);
+        <code>audit_log</code> vs <code>audit_logs</code>; <code>repayments</code> exists live with unverified
+        columns &mdash; <code>create table if not exists</code> would be a no-op if the real table exists,
+        so check column drift first.</li>
+    <li><b>Set the Edge Function secret.</b> In Supabase Dashboard &rarr; Edge Functions &rarr;
+        <code>manage-staff-user</b> &rarr; Secrets, add <code>ALLOWED_ORIGINS</code> as a comma-separated list
+        (e.g. <code>https://app.clobansfinance.com</code>). When unset, the function defaults to deny-all.</li>
+    <li><b>Add frontend env vars</b> from <code>.env.example</code> to the Vercel project settings
+        (VITE_SUPABASE_URL, VITE_SUPABASE_PUBLISHABLE_KEY, VITE_APP_NAME, VITE_ORG_SLUG,
+        VITE_DEFAULT_ORG_SLUG, VITE_N8N_* URLs). <strong>Never</strong> add secret keys to frontend env.</li>
+  </ol>
+
+  <h2>4. Naming conflicts to reconcile before production</h2>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th style="width:30%">Live table (RLS-blocked)</th><th style="width:30%">New table in 0002</th><th>Decision needed</th></tr>
+      </thead>
+      <tbody>
+        <tr><td><code>repayment_schedule</code> (singular)</td><td><code>repayment_schedules</code> (plural)</td><td>Repurpose the singular table, or keep both.</td></tr>
+        <tr><td><code>audit_log</code> (singular)</td><td><code>audit_logs</code> (plural)</td><td>Repurpose the singular table, or keep both.</td></tr>
+        <tr><td><code>repayments</code> (columns unverified)</td><td><code>repayments</code> (fuller hypothesized columns)</td><td>Check column drift; 0002 is a no-op if the live table already exists.</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <h2>5. What was deliberately NOT done (Phase 1 stop rule)</h2>
+  <ul class="tight">
+    <li>No Phase 2 UI: no repayment-schedule or installment screens, no collections dashboard, no accounting ledger UI.</li>
+    <li>No payment-provider adapters and no sandbox calls (Paystack, Flutterwave, Monnify) &mdash; Phase 2+ only, after client credentials.</li>
+    <li>No n8n outbox webhook implementation.</li>
+    <li>No service_role or provider secret keys anywhere in the frontend.</li>
+    <li>No production financial operations without explicit authorization.</li>
+  </ul>
+
+  <h2>6. Approval requested</h2>
+  <p>Confirm to proceed to <strong>Phase 2 &mdash; Repayment Engine &amp; Allocations</strong> (repayment
+  schedules/installments, waterfall allocation RPCs, DPD/PAR, disbursement provider adapters, n8n outbox webhooks).
+  Do not proceed without explicit Phase 2 approval.</p>
+
+  <div class="foot">
+    Prepared by Claude Code for review before applying to production. Source files live in this repository
+    under <code>supabase/migrations/</code> and <code>docs/</code>. Migration DDL has been reviewed but has
+    <strong>not</strong> been applied to the live production database.
+  </div>
+
+</div>

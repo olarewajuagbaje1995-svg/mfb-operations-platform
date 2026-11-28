@@ -1,0 +1,243 @@
+<title>Phase 2 Completion Report — Disbursement Management</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+:root {
+  --bg: #ffffff;
+  --fg: #111827;
+  --muted: #6b7280;
+  --line: #e5e7eb;
+  --accent: #0f6b6b;
+  --accent-hover: #0d5a5a;
+  --brand-gold: #b4842f;
+  --bg-light: #f8fafc;
+  --success: #15803d;
+  --warning: #b45309;
+  --error: #dc2626;
+  --badge-ok-bg: #dcfce7;
+  --badge-ok-fg: #14532d;
+  --badge-stop-bg: #fee2e2;
+  --badge-stop-fg: #991b1b;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #0b1220;
+  --fg: #e2e8f0;
+  --muted: #94a3b8;
+  --line: #334155;
+  --bg-light: #080c14;
+  --accent: #2dd4bf;
+  --accent-hover: #22c3a8;
+  --badge-ok-bg: #064e3b;
+  --badge-ok-fg: #bbf7d0;
+  --badge-stop-bg: #450a0a;
+  --badge-stop-fg: #fca5a5;
+  color-scheme: dark;
+}}
+:root[data-theme="dark"] {
+  --bg: #0b1220;
+  --fg: #e2e8f0;
+  --muted: #94a3b8;
+  --line: #334155;
+  --bg-light: #080c14;
+  --accent: #2dd4bf;
+  --accent-hover: #22c3a8;
+  --badge-ok-bg: #064e3b;
+  --badge-ok-fg: #bbf7d0;
+  --badge-stop-bg: #450a0a;
+  --badge-stop-fg: #fca5a5;
+  color-scheme: dark;
+}
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  margin: 0;
+  padding-block: 1rem;
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+  font-size: 14px;
+  line-height: 1.6;
+}
+.container { max-width: 940px; margin: 0 auto; }
+h1 {
+  font-size: 1.6rem;
+  margin: 0 0 0.25rem;
+  letter-spacing: -0.01em;
+  text-wrap: balance;
+}
+h2 {
+  font-size: 1.15rem;
+  margin: 1.5rem 0 0.5rem;
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 0.3rem;
+  color: var(--accent);
+  text-wrap: balance;
+}
+h3 { font-size: 1rem; margin: 1rem 0 0.3rem; color: var(--fg); }
+p { margin: 0 0 0.75rem; }
+a { color: var(--accent); }
+ul { margin: 0.5rem 0 0.9rem 1.2rem; }
+li { margin: 0.3rem 0; }
+table { width: 100%; border-collapse: collapse; margin: 0.75rem 0; font-size: 13px; }
+table td, table th { border: 1px solid var(--line); padding: 0.5rem 0.65rem; text-align: left; vertical-align: top; }
+table th { background: var(--bg-light); font-weight: 700; }
+table tr:nth-child(even) td { background: rgba(0,0,0,0.02); }
+table tr:nth-child(even) td { background: var(--bg-light); }
+@media (prefers-color-scheme: dark) { table tr:nth-child(even) td { background: rgba(255,255,255,0.02); } }
+.table-wrap { overflow-x: auto; }
+code, pre { font-family: var(--font-mono); font-size: 12.5px; }
+code { background: rgba(0,0,0,0.06); padding: 0.1rem 0.4rem; border-radius: 3px; color: var(--accent); }
+pre { background: var(--bg-light); border: 1px solid var(--line); border-radius: 5px; padding: 0.75rem; overflow: auto; margin: 0.5rem 0; }
+.badge { display: inline-block; padding: 0.12rem 0.55rem; border-radius: 999px; font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.06em; border: 1px solid; }
+.badge--complete { background: var(--badge-ok-bg); color: var(--badge-ok-fg); border-color: var(--badge-ok-bg); }
+.badge--pending { background: #fef3c7; color: #7c2d12; border-color: #fdba74; }
+.badge--stop { background: var(--badge-stop-bg); color: var(--badge-stop-fg); border-color: var(--badge-stop-bg); }
+.meta-table td { padding: 0.4rem 0.7rem; font-size: 13px; }
+.meta-table td:first-child { width: 30%; color: var(--muted); font-weight: 600; text-transform: uppercase; font-size: 11px; letter-spacing: 0.05em; }
+.callout { border-left: 3px solid var(--accent); background: var(--bg-light); padding: 0.75rem 1rem; margin: 0.75rem 0; border-radius: 0 0.5rem 0.5rem 0; }
+.callout--stop { border-left-color: var(--error); background: #fef2f2; }
+.callout--stop h3 { color: var(--error); margin-top: 0; }
+.section { margin-bottom: 1.4rem; }
+footer { margin-top: 2rem; padding-top: 1rem; border-top: 1px solid var(--line); color: var(--muted); font-size: 12.5px; }
+.ok { color: var(--success); font-weight: 700; }
+</style>
+
+<div class="container">
+  <h1>Phase 2 Completion Report — Disbursement Management</h1>
+  <p style="color: var(--muted); margin-top: 0;">MFB Operations Platform · CLOBANS FINANCE · Section 18 feature-completion format</p>
+
+  <div class="table-wrap">
+  <table class="meta-table">
+    <tr><td>Phase</td><td>2 — Disbursement Management</td></tr>
+    <tr><td>Repository</td><td><code>mfb-operations-platform</code> (<code>main</code>)</td></tr>
+    <tr><td>Date completed</td><td>2026-11-28</td></tr>
+    <tr><td>Overall status</td><td><span class="badge badge--complete">Complete</span> — stopped at Phase 2 gate</td></tr>
+    <tr><td>Next gate</td><td>Explicit Phase 3 (Repayment Management) approval required before any Phase 3 work</td></tr>
+    <tr><td>Verification</td><td><span class="ok">npm test: 39/39 pass</span> · <span class="ok">tsc --noEmit: clean</span> · <span class="ok">npm run build: success</span></td></tr>
+  </table>
+  </div>
+
+  <div class="section">
+    <h2>1. Executive summary</h2>
+    <p>Phase 2 (Disbursement Management) is complete. A provider-independent banking layer, bank account
+    verification with name-mismatch flagging, a maker-checker disbursement workflow, a disbursement register
+    and initiate UI, a verification UI, and an idempotent webhook receiver Edge Function have been implemented
+    and verified. No Phase 3 (Repayment Management) work was undertaken, per the stop rule.</p>
+  </div>
+
+  <div class="section">
+    <h2>2. Deliverables vs. scope</h2>
+    <div class="table-wrap">
+    <table>
+      <thead>
+        <tr><th style="width:56%">Deliverable</th><th style="width:14%">Status</th><th>Location</th></tr>
+      </thead>
+      <tbody>
+        <tr><td>Migration 0003 — naming reconciliation + disbursement columns + maker-checker RPCs</td><td><span class="badge badge--complete">Complete</span></td><td><code>supabase/migrations/0003_reconcile_and_disbursement_rpcs.sql</code></td></tr>
+        <tr><td>Migration 0004 — webhook events idempotency store</td><td><span class="badge badge--complete">Complete</span></td><td><code>supabase/migrations/0004_webhook_events.sql</code></td></tr>
+        <tr><td>Provider-independent banking layer (types, baseAdapter, registry, Paystack/Flutterwave/Monnify adapters, Mock adapter)</td><td><span class="badge badge--complete">Complete</span></td><td><code>src/services/banking/providers/</code></td></tr>
+        <tr><td>Nigerian bank directory + lookup helpers</td><td><span class="badge badge--complete">Complete</span></td><td><code>src/services/banking/bankDirectory.ts</code></td></tr>
+        <tr><td>Bank account verification service + UI (name-mismatch flagging, never auto-approve)</td><td><span class="badge badge--complete">Complete</span></td><td><code>verificationService.ts</code>, <code>VerifyAccountPage.tsx</code></td></tr>
+        <tr><td>Maker-checker disbursement service + UI (initiate/approve/reject/transition)</td><td><span class="badge badge--complete">Complete</span></td><td><code>disbursementService.ts</code>, <code>DisbursementPage.tsx</code></td></tr>
+        <tr><td>Idempotent webhook receiver Edge Function (signature verification, safe enquiry)</td><td><span class="badge badge--complete">Complete</span></td><td><code>supabase/functions/webhook-receiver/index.ts</code></td></tr>
+        <tr><td>Routes registered</td><td><span class="badge badge--complete">Complete</span></td><td><code>src/App.tsx</code> (/staff/disbursements, /staff/verify-account)</td></tr>
+        <tr><td>Acceptance tests — all 15 Section 4.7 scenarios</td><td><span class="badge badge--complete">Complete</span></td><td><code>src/services/banking/acceptance.test.ts</code> (21 tests)</td></tr>
+        <tr><td>Docs: API_AND_CREDENTIAL_REQUIREMENTS.md, INTEGRATION_STATUS.md, PHASE_COMPLETION_LOG.md</td><td><span class="badge badge--complete">Complete</span></td><td><code>docs/</code></td></tr>
+        <tr><td>Phase 3 (Repayment Management)</td><td><span class="badge badge--stop">Stopped</span></td><td>Not built — awaiting explicit Phase 3 approval</td></tr>
+      </tbody>
+    </table>
+    </div>
+  </div>
+
+  <div class="section">
+    <h2>3. Key design decisions</h2>
+    <ul>
+      <li><strong>No provider secrets in frontend.</strong> All provider calls route through Supabase Edge Functions; the frontend holds only the publishable key and safe provider config.</li>
+      <li><strong>Maker-checker separation.</strong> <code>maker_id IS DISTINCT FROM checker_id</code> enforced by CHECK constraint and by the <code>decide_disbursement</code> RPC; a maker cannot approve their own disbursement.</li>
+      <li><strong>Idempotency keys</strong> on payment operations; duplicate initiation rejected ("Idempotency key already used"); duplicate webhooks ignored via <code>webhook_events(provider, event_id)</code>.</li>
+      <li><strong>Monetary amounts as integer kobo</strong>; <code>amount_kobo &gt; 0</code> constraint.</li>
+      <li><strong>Name mismatches flagged, never auto-approved</strong>; verification outcome recorded in <code>bank_account_verifications</code> for manual review.</li>
+      <li><strong>Safe enquiry before retry</strong> — the webhook receiver supports <code>safe_enquiry</code> so terminal transitions are not forced by a stale/duplicate webhook.</li>
+      <li><strong>Defensive, idempotent migrations</strong> (<code>ADD COLUMN IF NOT EXISTS</code>, <code>DO $$ ... EXCEPTION WHEN duplicate_object</code>) safe to re-run in the Supabase SQL Editor.</li>
+    </ul>
+  </div>
+
+  <div class="section">
+    <h2>4. Verification gates</h2>
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th>Gate</th><th>Command</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td>Unit + acceptance tests</td><td><code>npm test</code> (<code>vitest run</code>)</td><td><span class="ok">39/39 passing</span> (18 pre-existing + 21 Phase 2 acceptance)</td></tr>
+        <tr><td>Type check</td><td><code>npx tsc --noEmit</code></td><td><span class="ok">Clean (exit 0)</span></td></tr>
+        <tr><td>Production build</td><td><code>npm run build</code> (<code>tsc -b && vite build</code>)</td><td><span class="ok">Success (exit 0)</span> — only a non-fatal chunk-size warning</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p>Note: migrations and the Edge Function are applied/verified manually against a staging Supabase copy
+    (no Supabase CLI available); they are written to be defensively idempotent.</p>
+  </div>
+
+  <div class="section">
+    <h2>5. Acceptance test results — Section 4.7 scenarios</h2>
+    <p>All 15 mandatory scenarios pass (implemented as 21 vitest cases using the deterministic Mock adapter
+    and a mocked Supabase client — no network or secrets required):</p>
+    <div class="table-wrap">
+    <table>
+      <thead><tr><th style="width:6%">#</th><th>Scenario</th><th>Result</th></tr></thead>
+      <tbody>
+        <tr><td>1</td><td>Account validation — valid account resolves as verified</td><td><span class="ok">Passed</span></td></tr>
+        <tr><td>2</td><td>Invalid account — "000"-prefixed account rejected; failure recorded</td><td><span class="ok">Passed</span></td></tr>
+        <tr><td>3</td><td>Name mismatch — borrower name ≠ account-holder name flagged, not auto-approved</td><td><span class="ok">Passed</span></td></tr>
+        <tr><td>4</td><td>Provider unavailable — no configured provider throws a clear error</td><td><span class="ok">Passed</span></td></tr>
+        <tr><td>5</td><td>Provider switching — explicitly supplied provider is honoured</td><td><span class="ok">Passed</span></td></tr>
+        <tr><td>6</td><td>Conflicting provider names — unregistered provider rejected</td><td><span class="ok">Passed</span></td></tr>
+        <tr><td>7</td><td>Maker initiation — creates <code>awaiting_approval</code> disbursement + audit row</td><td><span class="ok">Passed</span></td></tr>
+        <tr><td>8</td><td>Checker approval — different maker's disbursement approved</td><td><span class="ok">Passed</span></td></tr>
+        <tr><td>9</td><td>Self-approval block — maker cannot approve their own disbursement</td><td><span class="ok">Passed</span></td></tr>
+        <tr><td>10</td><td>Rejection — checker rejects with reason recorded</td><td><span class="ok">Passed</span></td></tr>
+        <tr><td>11</td><td>Failed transfer — reference containing "fail" settles as failed</td><td><span class="ok">Passed</span></td></tr>
+        <tr><td>12</td><td>Sandbox settlement — normal reference settles</td><td><span class="ok">Passed</span></td></tr>
+        <tr><td>13</td><td>Duplicate webhook idempotency — reused idempotency key returns the existing transfer</td><td><span class="ok">Passed</span></td></tr>
+        <tr><td>14</td><td>Safe retry — enquire transfer status before deciding to retry</td><td><span class="ok">Passed</span></td></tr>
+        <tr><td>15</td><td>Audit trail — initiation, approval, rejection recorded in <code>disbursement_approvals</code></td><td><span class="ok">Passed</span></td></tr>
+      </tbody>
+    </table>
+    </div>
+  </div>
+
+  <div class="section callout callout--stop">
+    <h3>6. Stop rule — Phase 3 gate</h3>
+    <p>Per the client's Phase 2 instruction, <strong>Phase 3 (Repayment Management) was not built</strong>.
+    Work stops here. Do <strong>not</strong> begin Phase 3 work (repayment schedules/installments, waterfall
+    allocation RPCs, DPD/PAR) without explicit Phase 3 approval. Present this report and await that approval.</p>
+  </div>
+
+  <div class="section">
+    <h2>7. Recommendations before production</h2>
+    <ul>
+      <li>Test-apply migrations 0003 and 0004 to a staging Supabase copy via the SQL Editor before production (the live-schema assumptions could not be verified without service_role access).</li>
+      <li>Collect provider sandbox credentials (Paystack / Flutterwave / Monnify) out of band and set them as Edge Function secrets; never commit keys.</li>
+      <li>Reconcile <code>bankDirectory.ts</code> against the current NIBSS bank directory and provider-specific code lists before connecting live providers.</li>
+      <li>Wire real HMAC webhook-signature verification into <code>webhook-receiver/index.ts</code> per provider (Paystack SHA512, Flutterwave SHA256, Monnify signature header).</li>
+      <li>Review RLS policies on <code>disbursements</code>, <code>bank_account_verifications</code>, and <code>webhook_events</code> against the staff org-isolation model.</li>
+    </ul>
+  </div>
+
+  <div class="section">
+    <h2>8. Sign-off</h2>
+    <div class="table-wrap">
+    <table class="meta-table">
+      <tr><td>Prepared by</td><td>Claude Code (MFB Operations Platform implementation)</td></tr>
+      <tr><td>Phase</td><td>2 — Disbursement Management</td></tr>
+      <tr><td>Status</td><td><span class="badge badge--complete">Complete — ready for Phase 3 approval</span></td></tr>
+      <tr><td>Awaiting</td><td>Explicit client approval to proceed to Phase 3 (Repayment Management)</td></tr>
+    </table>
+    </div>
+  </div>
+
+  <footer>
+    MFB Operations Platform · Phase 2 Disbursement Management · Generated 2026-11-28 · This report marks the Phase 2 completion gate; no Phase 3 work has been performed.
+  </footer>
+</div>

@@ -27,6 +27,7 @@ export function SubmitComplaintPage() {
 
     try {
       setSubmitting(true)
+      const orgSlug = import.meta.env.VITE_DEFAULT_ORG_SLUG ?? 'demo-mfb'
       const idempotencyKey = crypto.randomUUID()
       
       // FIX: Payload keys must match what the database function expects (contact_name, contact_phone, contact_email)
@@ -39,7 +40,7 @@ export function SubmitComplaintPage() {
         contact_email: email ? email.trim() : undefined,
       }
 
-      const res = await submitComplaint('demo-mfb', idempotencyKey, payload)
+      const res = await submitComplaint(orgSlug, idempotencyKey, payload)
       setSuccess(res)
     } catch (err: any) {
       setError(err.message || 'Failed to submit complaint ticket.')

@@ -23,6 +23,7 @@ import { usePageSeo } from '@/hooks/usePageSeo'
 import { formatNaira } from '@/utils/format'
 import { runOCR, extractOcrFields } from '@/utils/ocr'
 import { calculateLoan } from '@/utils/loanCalculator'
+import { bankDirectory, findBankByCode, isValidBankCode } from '@/services/banking/bankDirectory'
 
 const APPLY_HERO_SLIDES = [
   {
@@ -79,6 +80,11 @@ export default function ApplyPage() {
   const [purpose, setPurpose] = useState('')
   const [consent, setConsent] = useState(false)
 
+  // Payout bank account (Step 1). Verified server-side before disbursement.
+  const [payoutBankCode, setPayoutBankCode] = useState('')
+  const [payoutAccountNumber, setPayoutAccountNumber] = useState('')
+  const [bvn, setBvn] = useState('')
+
   // Staged Files for Upload
   const [idFile, setIdFile] = useState<File | null>(null)
   const [addressFile, setAddressFile] = useState<File | null>(null)
@@ -101,7 +107,7 @@ export default function ApplyPage() {
     async function init() {
       try {
         setLoading(true)
-        const bankOrg = await getPublicOrg('demo-mfb')
+        const bankOrg = await getPublicOrg(import.meta.env.VITE_DEFAULT_ORG_SLUG ?? 'demo-mfb')
         setOrg(bankOrg)
         const activeProducts = await getActiveProducts(bankOrg.id)
         setProducts(activeProducts)
@@ -150,6 +156,18 @@ export default function ApplyPage() {
     if (currentStep === 1) {
       if (!fullName.trim() || !phone.trim() || !address.trim()) {
         setError('Please complete all required personal information fields.')
+        return
+      }
+      if (!payoutBankCode || !isValidBankCode(payoutBankCode)) {
+        setError('Please select a valid payout bank.')
+        return
+      }
+      if (!/^\d{10}$/.test(payoutAccountNumber)) {
+        setError('Payout account number must be exactly 10 digits.')
+        return
+      }
+      if (bvn && !/^\d{11}$/.test(bvn)) {
+        setError('BVN must be exactly 11 digits.')
         return
       }
     } else if (currentStep === 2) {
@@ -222,6 +240,11 @@ export default function ApplyPage() {
         requested_term_months: Number(requestedTerm),
         purpose,
         consent_given: consent,
+        payout_bank_code: payoutBankCode || undefined,
+        payout_account_number: payoutAccountNumber || undefined,
+        bvn: bvn || undefined,
+        payout_account_name: '', // resolved server-side at verification
+        payout_account_verified: false,
       }
 
       // 1. Submit application to create parent record & get application ID
@@ -358,6 +381,17 @@ export default function ApplyPage() {
               >
                 Track Application Status →
               </Button>
+              {email && (
+                <Button
+                  variant="secondary"
+                  onClick={() =>
+                    navigate(`/auth/signup?email=${encodeURIComponent(email)}`)
+                  }
+                  className="rounded-xl px-6 py-3"
+                >
+                  Create borrower login →
+                </Button>
+              )}
               <Button
                 variant="secondary"
                 onClick={() => navigate('/')}
@@ -625,6 +659,54 @@ export default function ApplyPage() {
                     value={address}
                     onChange={(e) => setAddress(e.target.value)}
                   />
+
+                  <div className="border-b border-[#DCE5F1] pb-4">
+                    <h2 className="font-heading text-xl font-extrabold text-[#061E45]">
+                      Payout Bank Account
+                    </h2>
+                    <p className="mt-1 text-xs text-[#475467]">
+                      Funds will be paid into this account if your application
+                      is approved. The account name is verified against your
+                      full legal name before any disbursement.
+                    </p>
+                  </div>
+
+                  <SelectField
+                    label="Payout Bank"
+                    required
+                    value={payoutBankCode}
+                    onChange={(e) => setPayoutBankCode(e.target.value)}
+                    hint="Select the bank your payout account is held with."
+                  >
+                    <option value="">Select a bank</option>
+                    {bankDirectory.map((bank) => (
+                      <option key={bank.bankCode} value={bank.bankCode}>
+                        {bank.bankName} ({bank.bankCode})
+                      </option>
+                    ))}
+                  </SelectField>
+
+                  <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                    <TextField
+                      label="Account Number (NUBAN)"
+                      required
+                      type="tel"
+                      maxLength={10}
+                      placeholder="0012345678"
+                      value={payoutAccountNumber}
+                      onChange={(e) => setPayoutAccountNumber(e.target.value)}
+                      hint="10-digit NUBAN account number."
+                    />
+                    <TextField
+                      label="BVN (Optional)"
+                      type="tel"
+                      maxLength={11}
+                      placeholder="22345678901"
+                      value={bvn}
+                      onChange={(e) => setBvn(e.target.value)}
+                      hint="Optional 11-digit Bank Verification Number."
+                    />
+                  </div>
                 </div>
               )}
 
@@ -1032,6 +1114,25 @@ export default function ApplyPage() {
                           .filter(Boolean)
                           .join(', ') || 'No files attached'}
                       </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-4 border-b border-[#DCE5F1] pb-3 sm:grid-cols-2">
+                      <div>
+                        <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">
+                          Payout Bank
+                        </span>
+                        <p className="mt-0.5 text-sm font-extrabold text-[#061E45]">
+                          {findBankByCode(payoutBankCode)?.bankName || '—'}
+                        </p>
+                      </div>
+                      <div>
+                        <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">
+                          Payout Account Number
+                        </span>
+                        <p className="mt-0.5 font-mono text-sm font-extrabold text-[#061E45]">
+                          {payoutAccountNumber || '—'}
+                        </p>
+                      </div>
                     </div>
                   </div>
 

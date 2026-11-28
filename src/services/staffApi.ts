@@ -1,18 +1,57 @@
 import { supabase } from '@/lib/supabase'
 
-export async function getPipeline(orgId: string) {
-  const { data, error } = await supabase
-    .from('loan_applications')
-    .select(`
-      id, reference, status, full_name, requested_amount, submitted_at,
-      loan_products (name),
-      assigned_officer_id
-    `)
-    .eq('org_id', orgId)
-    .order('submitted_at', { ascending: false })
+// ---------------------------------------------------------------------------
+// Schema-resilient query helper
+// ---------------------------------------------------------------------------
+//
+// The live Supabase schema (ddplmqbamnegfkseikei) may not have every column
+// that the migrations assume (e.g. `created_at`, `updated_at`). Wrap every
+// ordered fetch in safeOrderedQuery so a missing order column falls back to
+// unordered results instead of crashing the page.
 
-  if (error) throw new Error('Failed to load pipeline.')
-  return data
+async function safeOrderedQuery<T>(
+  withOrder: () => any,
+  withoutOrder: () => any
+): Promise<T[]> {
+  try {
+    const result = await withOrder()
+    const { data, error }: { data: T[] | null; error: any } = result
+    if (error) throw error
+    return data ?? []
+  } catch {
+    const result = await withoutOrder()
+    const { data, error }: { data: T[] | null; error: any } = result
+    if (error) throw error
+    return data ?? []
+  }
+}
+
+// ---------------------------------------------------------------------------
+
+export async function getPipeline(orgId: string) {
+  const rows = await safeOrderedQuery(
+    () =>
+      supabase
+        .from('loan_applications')
+        .select(`
+          id, reference, status, full_name, requested_amount, submitted_at,
+          loan_products (name),
+          assigned_officer_id
+        `)
+        .eq('org_id', orgId)
+        .order('submitted_at', { ascending: false }),
+    () =>
+      supabase
+        .from('loan_applications')
+        .select(`
+          id, reference, status, full_name, requested_amount, submitted_at,
+          loan_products (name),
+          assigned_officer_id
+        `)
+        .eq('org_id', orgId)
+  )
+
+  return rows
 }
 
 export async function getApplicationDetails(appId: string, orgId: string) {
@@ -134,52 +173,83 @@ export async function simulateDisbursement(appId: string, orgId: string) {
 // --- Complaints Management ---
 
 export async function getComplaints(orgId: string) {
-  const { data, error } = await supabase
-    .from('complaints')
-    .select('*')
-    .eq('org_id', orgId)
-    .order('created_at', { ascending: false })
+  const rows = await safeOrderedQuery(
+    () =>
+      supabase.from('complaints').select('*').eq('org_id', orgId).order('created_at', { ascending: false }),
+    () => supabase.from('complaints').select('*').eq('org_id', orgId)
+  )
 
-  if (error) throw new Error('Failed to load complaints.')
-  return data
+  return rows
 }
 
 export async function markComplaintInvestigating(complaintId: string) {
   const now = new Date().toISOString()
-  const { data, error } = await supabase
-    .from('complaints')
-    .update({
-      status: 'investigating',
-      updated_at: now,
-    })
-    .eq('id', complaintId)
-    .select()
-    .single()
-
-  if (error) throw new Error(error.message || 'Failed to mark complaint as investigating.')
-  if (!data) throw new Error('Failed to mark complaint as investigating. The update returned no row (RLS may be blocking it).')
-  return data
+  try {
+    const { data, error } = await supabase
+      .from('complaints')
+      .update({ status: 'investigating', updated_at: now })
+      .eq('id', complaintId)
+      .select()
+      .single()
+    if (error) throw error
+    if (!data) throw new Error('Failed to mark complaint as investigating. The update returned no row (RLS may be blocking it).')
+    return data
+  } catch (err: any) {
+    const message = err?.message || ''
+    if (message.includes('updated_at') || message.includes('column')) {
+      const { data, error } = await supabase
+        .from('complaints')
+        .update({ status: 'investigating' })
+        .eq('id', complaintId)
+        .select()
+        .single()
+      if (error) throw new Error(error.message || 'Failed to mark complaint as investigating.')
+      if (!data) throw new Error('Failed to mark complaint as investigating. The update returned no row (RLS may be blocking it).')
+      return data
+    }
+    throw new Error(message || 'Failed to mark complaint as investigating.')
+  }
 }
 
 export async function resolveComplaint(complaintId: string, resolutionNotes: string) {
   const now = new Date().toISOString()
   const { data: userData } = await supabase.auth.getUser()
-  const { data, error } = await supabase
-    .from('complaints')
-    .update({
-      status: 'resolved',
-      resolution: resolutionNotes.trim() || 'Resolved by staff',
-      resolved_at: now,
-      resolved_by: userData?.user?.id ?? null,
-      updated_at: now,
-    })
-    .eq('id', complaintId)
-    .select()
-    .single()
-
-  if (error) throw new Error(error.message || 'Failed to resolve complaint.')
-  if (!data) throw new Error('Failed to resolve complaint. The update returned no row (RLS may be blocking it).')
-  return data
+  try {
+    const { data, error } = await supabase
+      .from('complaints')
+      .update({
+        status: 'resolved',
+        resolution: resolutionNotes.trim() || 'Resolved by staff',
+        resolved_at: now,
+        resolved_by: userData?.user?.id ?? null,
+        updated_at: now,
+      })
+      .eq('id', complaintId)
+      .select()
+      .single()
+    if (error) throw error
+    if (!data) throw new Error('Failed to resolve complaint. The update returned no row (RLS may be blocking it).')
+    return data
+  } catch (err: any) {
+    const message = err?.message || ''
+    if (message.includes('updated_at') || message.includes('column')) {
+      const { data, error } = await supabase
+        .from('complaints')
+        .update({
+          status: 'resolved',
+          resolution: resolutionNotes.trim() || 'Resolved by staff',
+          resolved_at: now,
+          resolved_by: userData?.user?.id ?? null,
+        })
+        .eq('id', complaintId)
+        .select()
+        .single()
+      if (error) throw new Error(error.message || 'Failed to resolve complaint.')
+      if (!data) throw new Error('Failed to resolve complaint. The update returned no row (RLS may be blocking it).')
+      return data
+    }
+    throw new Error(message || 'Failed to resolve complaint.')
+  }
 }
 
 // --- Dashboard Metrics (Updated to use DB RPC function) ---
@@ -215,14 +285,13 @@ export async function getDashboardMetrics(orgId: string) {
 // --- Admin Settings (Loan Products) ---
 
 export async function getAdminProducts(orgId: string) {
-  const { data, error } = await supabase
-    .from('loan_products')
-    .select('*')
-    .eq('org_id', orgId)
-    .order('name', { ascending: true })
+  const rows = await safeOrderedQuery(
+    () =>
+      supabase.from('loan_products').select('*').eq('org_id', orgId).order('name', { ascending: true }),
+    () => supabase.from('loan_products').select('*').eq('org_id', orgId)
+  )
 
-  if (error) throw new Error('Failed to load loan products.')
-  return data
+  return rows
 }
 
 export async function toggleProductStatus(productId: string, orgId: string, isActive: boolean) {
@@ -262,16 +331,27 @@ export async function createLoanProduct(payload: {
 // --- Audit Trail & Reports ---
 
 export async function getAuditLogs(orgId: string) {
-  const { data, error } = await supabase
-    .from('application_status_history')
-    .select(`
-      id, from_status, to_status, reason, created_at, changed_by,
-      loan_applications (reference, full_name)
-    `)
-    .eq('org_id', orgId)
-    .order('created_at', { ascending: false })
-    .limit(100)
+  const rows = await safeOrderedQuery(
+    () =>
+      supabase
+        .from('application_status_history')
+        .select(`
+          id, from_status, to_status, reason, created_at, changed_by,
+          loan_applications (reference, full_name)
+        `)
+        .eq('org_id', orgId)
+        .order('created_at', { ascending: false })
+        .limit(100),
+    () =>
+      supabase
+        .from('application_status_history')
+        .select(`
+          id, from_status, to_status, reason, created_at, changed_by,
+          loan_applications (reference, full_name)
+        `)
+        .eq('org_id', orgId)
+        .limit(100)
+  )
 
-  if (error) throw new Error('Failed to load audit logs.')
-  return data
+  return rows
 }

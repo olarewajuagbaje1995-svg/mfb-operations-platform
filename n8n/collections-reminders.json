@@ -1,0 +1,193 @@
+{
+  "name": "Collections Reminders",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "interval": 24
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "cron-trigger",
+      "name": "Daily schedule",
+      "type": "n8n-nodes-base.cron",
+      "typeVersion": 1.1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "true",
+              "name": "overdue_threshold_date",
+              "value": "={{ $now.getDate() - 1 }}",
+              "type": "number"
+            },
+            {
+              "id": "true",
+              "name": "supabase_url",
+              "value": "={{ $env.SUPABASE_URL }}",
+              "type": "string"
+            },
+            {
+              "id": "true",
+              "name": "notification_provider_url",
+              "value": "={{ $env.NOTIFICATION_PROVIDER_URL }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "set-context",
+      "name": "Set context",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 1.1,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "requestMethod": "GET",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/outbox_events?status=eq.pending&channel=eq.sms&select=*",
+        "jsonParameters": true,
+        "options": {
+          "bodyContentType": "raw"
+        },
+        "headerParametersUi": {
+          "parameter": [
+            {
+              "name": "apikey",
+              "value": "={{ $env.SUPABASE_PUBLISHABLE_KEY }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.SUPABASE_PUBLISHABLE_KEY }}"
+            }
+          ]
+        }
+      },
+      "id": "fetch-pending-reminders",
+      "name": "Fetch pending reminders",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [650, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Supabase publishable key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.status }}",
+              "operation": "equals",
+              "value2": "pending"
+            }
+          ]
+        }
+      },
+      "id": "is-pending",
+      "name": "Is pending?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "requestMethod": "POST",
+        "url": "={{ $env.NOTIFICATION_PROVIDER_URL }}/send",
+        "jsonParameters": true,
+        "options": {
+          "bodyContentType": "raw"
+        },
+        "bodyParametersJson": {
+          "to": "={{ $json.recipient }}",
+          "channel": "={{ $json.channel }}",
+          "template": "reminder_overdue",
+          "payload": "={{ $json.payload }}"
+        },
+        "headerParametersUi": {
+          "parameter": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.NOTIFICATION_PROVIDER_SECRET }}"
+            }
+          ]
+        }
+      },
+      "id": "send-reminder",
+      "name": "Send reminder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1050, 200]
+    },
+    {
+      "parameters": {
+        "requestMethod": "PATCH",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/outbox_events?id=eq.{{ $json.id }}",
+        "jsonParameters": true,
+        "options": {
+          "bodyContentType": "raw"
+        },
+        "bodyParametersJson": {
+          "status": "sent",
+          "processed_at": "={{ $now.toISOString() }}"
+        },
+        "headerParametersUi": {
+          "parameter": [
+            {
+              "name": "apikey",
+              "value": "={{ $env.SUPABASE_PUBLISHABLE_KEY }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.SUPABASE_PUBLISHABLE_KEY }}"
+            },
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        }
+      },
+      "id": "mark-sent",
+      "name": "Mark reminder sent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1050, 400]
+    }
+  ],
+  "connections": {
+    "Daily schedule": {
+      "main": [[{ "node": "Set context", "type": "main", "index": 0 }]]
+    },
+    "Set context": {
+      "main": [[{ "node": "Fetch pending reminders", "type": "main", "index": 0 }]]
+    },
+    "Fetch pending reminders": {
+      "main": [[{ "node": "Is pending?", "type": "main", "index": 0 }]]
+    },
+    "Is pending?": {
+      "main": [
+        [
+          { "node": "Send reminder", "type": "main", "index": 0 },
+          { "node": "Mark reminder sent", "type": "main", "index": 0 }
+        ],
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {},
+  "id": "collections-reminders",
+  "tags": ["collections", "reminders", "n8n"]
+}

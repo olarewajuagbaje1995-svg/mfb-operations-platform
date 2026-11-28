@@ -310,7 +310,7 @@ export default function ContactPage() {
                 </p>
               </div>
 
-              <ContactForm orgSlug="demo-mfb" />
+              <ContactForm orgSlug={import.meta.env.VITE_DEFAULT_ORG_SLUG ?? 'demo-mfb'} />
             </div>
           </div>
         </div>

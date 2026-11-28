@@ -47,6 +47,7 @@ export const brand = {
     { label: 'How It Works', to: '/how-it-works' },
     { label: 'Eligibility', to: '/eligibility' },
     { label: 'Track Application', to: '/track' },
+    { label: 'Borrower Login', to: '/login' },
     { label: 'Contact Us', to: '/contact' },
   ],
 

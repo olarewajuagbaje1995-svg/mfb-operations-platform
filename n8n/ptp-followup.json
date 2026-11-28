@@ -1,0 +1,229 @@
+{
+  "name": "Promise-to-Pay Follow-up",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "interval": 24
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "cron-trigger",
+      "name": "Daily schedule",
+      "type": "n8n-nodes-base.cron",
+      "typeVersion": 1.1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "true",
+              "name": "supabase_url",
+              "value": "={{ $env.SUPABASE_URL }}",
+              "type": "string"
+            },
+            {
+              "name": "today",
+              "value": "={{ $now.toISOString().slice(0, 10) }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "set-context",
+      "name": "Set context",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 1.1,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "requestMethod": "GET",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/promise_to_pay?status=eq.pending&promised_date=lte.{{ $now.toISOString().slice(0, 10) }}&select=*",
+        "jsonParameters": true,
+        "options": {
+          "bodyContentType": "raw"
+        },
+        "headerParametersUi": {
+          "parameter": [
+            {
+              "name": "apikey",
+              "value": "={{ $env.SUPABASE_PUBLISHABLE_KEY }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.SUPABASE_PUBLISHABLE_KEY }}"
+            }
+          ]
+        }
+      },
+      "id": "fetch-due-ptps",
+      "name": "Fetch due PTPs",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [650, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Supabase publishable key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json[0]?.status }}",
+              "operation": "equals",
+              "value2": "pending"
+            }
+          ]
+        }
+      },
+      "id": "has-ptps",
+      "name": "Has due PTPs?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "true",
+              "name": "recipient",
+              "value": "={{ $json.customer_id }}",
+              "type": "string"
+            },
+            {
+              "id": "true",
+              "name": "promised_amount_kobo",
+              "value": "={{ $json.promised_amount_kobo }}",
+              "type": "number"
+            },
+            {
+              "id": "true",
+              "name": "promised_date",
+              "value": "={{ $json.promised_date }}",
+              "type": "string"
+            },
+            {
+              "id": "true",
+              "name": "notification_provider_url",
+              "value": "={{ $env.NOTIFICATION_PROVIDER_URL }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "set-ptp-context",
+      "name": "Set PTP context",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 1.1,
+      "position": [1050, 200]
+    },
+    {
+      "parameters": {
+        "requestMethod": "POST",
+        "url": "={{ $env.NOTIFICATION_PROVIDER_URL }}/send",
+        "jsonParameters": true,
+        "options": {
+          "bodyContentType": "raw"
+        },
+        "bodyParametersJson": {
+          "to": "={{ $json.recipient }}",
+          "channel": "sms",
+          "template": "ptp_due_today",
+          "payload": {
+            "promised_amount_kobo": "={{ $json.promised_amount_kobo }}",
+            "promised_date": "={{ $json.promised_date }}"
+          }
+        },
+        "headerParametersUi": {
+          "parameter": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.NOTIFICATION_PROVIDER_SECRET }}"
+            }
+          ]
+        }
+      },
+      "id": "send-ptp-reminder",
+      "name": "Send PTP reminder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1250, 200]
+    },
+    {
+      "parameters": {
+        "requestMethod": "PATCH",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/promise_to_pay?id=eq.{{ $json.id }}",
+        "jsonParameters": true,
+        "options": {
+          "bodyContentType": "raw"
+        },
+        "bodyParametersJson": {
+          "status": "broken"
+        },
+        "headerParametersUi": {
+          "parameter": [
+            {
+              "name": "apikey",
+              "value": "={{ $env.SUPABASE_PUBLISHABLE_KEY }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.SUPABASE_PUBLISHABLE_KEY }}"
+            },
+            {
+              "name": "Prefer",
+              "value": "return=representation"
+            }
+          ]
+        }
+      },
+      "id": "mark-broken",
+      "name": "Mark PTP broken",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1250, 400]
+    }
+  ],
+  "connections": {
+    "Daily schedule": {
+      "main": [[{ "node": "Set context", "type": "main", "index": 0 }]]
+    },
+    "Set context": {
+      "main": [[{ "node": "Fetch due PTPs", "type": "main", "index": 0 }]]
+    },
+    "Fetch due PTPs": {
+      "main": [[{ "node": "Has due PTPs?", "type": "main", "index": 0 }]]
+    },
+    "Has due PTPs?": {
+      "main": [
+        [
+          { "node": "Set PTP context", "type": "main", "index": 0 },
+          { "node": "Mark PTP broken", "type": "main", "index": 0 }
+        ],
+        []
+      ]
+    },
+    "Set PTP context": {
+      "main": [[{ "node": "Send PTP reminder", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": {},
+  "id": "ptp-followup",
+  "tags": ["collections", "promise-to-pay", "n8n"]
+}

@@ -1,0 +1,187 @@
+{
+  "name": "EOD Exception Reporting",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours",
+              "interval": 24
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "cron-trigger",
+      "name": "Daily schedule",
+      "type": "n8n-nodes-base.cron",
+      "typeVersion": 1.1,
+      "position": [250, 300]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "true",
+              "name": "supabase_url",
+              "value": "={{ $env.SUPABASE_URL }}",
+              "type": "string"
+            },
+            {
+              "id": "true",
+              "name": "report_recipient",
+              "value": "={{ $env.EOD_REPORT_RECIPIENT }}",
+              "type": "string"
+            },
+            {
+              "id": "true",
+              "name": "notification_provider_url",
+              "value": "={{ $env.NOTIFICATION_PROVIDER_URL }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "set-context",
+      "name": "Set context",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 1.1,
+      "position": [450, 300]
+    },
+    {
+      "parameters": {
+        "requestMethod": "GET",
+        "url": "={{ $env.SUPABASE_URL }}/rest/v1/eod_exceptions?status=eq.open&select=*&order=created_at.desc",
+        "jsonParameters": true,
+        "options": {
+          "bodyContentType": "raw"
+        },
+        "headerParametersUi": {
+          "parameter": [
+            {
+              "name": "apikey",
+              "value": "={{ $env.SUPABASE_PUBLISHABLE_KEY }}"
+            },
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.SUPABASE_PUBLISHABLE_KEY }}"
+            }
+          ]
+        }
+      },
+      "id": "fetch-open-exceptions",
+      "name": "Fetch open exceptions",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [650, 300],
+      "credentials": {
+        "httpHeaderAuth": {
+          "name": "Supabase publishable key"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "string": [
+            {
+              "value1": "={{ $json.length }}",
+              "operation": "greaterThan",
+              "value2": "0"
+            }
+          ]
+        }
+      },
+      "id": "has-exceptions",
+      "name": "Has open exceptions?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 1,
+      "position": [850, 300]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "true",
+              "name": "exception_count",
+              "value": "={{ $json.length }}",
+              "type": "number"
+            },
+            {
+              "id": "true",
+              "name": "summary",
+              "value": "={{ $json.map(e => `${e.exception_type} (${e.severity}): ${e.description}`).join('\n') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "build-report",
+      "name": "Build exception report",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 1.1,
+      "position": [1050, 200]
+    },
+    {
+      "parameters": {
+        "requestMethod": "POST",
+        "url": "={{ $env.NOTIFICATION_PROVIDER_URL }}/send",
+        "jsonParameters": true,
+        "options": {
+          "bodyContentType": "raw"
+        },
+        "bodyParametersJson": {
+          "to": "={{ $env.EOD_REPORT_RECIPIENT }}",
+          "channel": "email",
+          "template": "eod_exception_report",
+          "payload": {
+            "exception_count": "={{ $json.exception_count }}",
+            "summary": "={{ $json.summary }}"
+          }
+        },
+        "headerParametersUi": {
+          "parameter": [
+            {
+              "name": "Authorization",
+              "value": "=Bearer {{ $env.NOTIFICATION_PROVIDER_SECRET }}"
+            }
+          ]
+        }
+      },
+      "id": "send-report",
+      "name": "Send exception report",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.1,
+      "position": [1250, 200]
+    }
+  ],
+  "connections": {
+    "Daily schedule": {
+      "main": [[{ "node": "Set context", "type": "main", "index": 0 }]]
+    },
+    "Set context": {
+      "main": [[{ "node": "Fetch open exceptions", "type": "main", "index": 0 }]]
+    },
+    "Fetch open exceptions": {
+      "main": [[{ "node": "Has open exceptions?", "type": "main", "index": 0 }]]
+    },
+    "Has open exceptions?": {
+      "main": [
+        [
+          { "node": "Build exception report", "type": "main", "index": 0 },
+          { "node": "Send exception report", "type": "main", "index": 0 }
+        ],
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {},
+  "id": "eod-exception-reporting",
+  "tags": ["eod", "exceptions", "reporting", "n8n"]
+}

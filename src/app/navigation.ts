@@ -57,6 +57,24 @@ export const STAFF_NAV: NavItem[] = [
     roles: ['mfb_admin', 'branch_manager', 'compliance_officer', 'auditor'],
   },
   {
+    to: '/staff/collections',
+    label: 'Collections',
+    end: false,
+    roles: ['mfb_admin', 'branch_manager', 'loan_officer', 'compliance_officer', 'auditor'],
+  },
+  {
+    to: '/staff/collections/eod',
+    label: 'EOD Processing',
+    end: false,
+    roles: ['mfb_admin', 'branch_manager', 'loan_officer', 'compliance_officer', 'auditor'],
+  },
+  {
+    to: '/staff/reports',
+    label: 'Reports',
+    end: false,
+    roles: ['mfb_admin', 'branch_manager', 'loan_officer', 'compliance_officer', 'auditor'],
+  },
+  {
     to: '/staff/management',
     label: 'Website Content',
     end: false,
@@ -83,5 +101,11 @@ export const STAFF_NAV: NavItem[] = [
       'support_officer',
       'auditor',
     ],
+  },
+  {
+    to: '/staff/admin/roles',
+    label: 'Roles & Permissions',
+    end: false,
+    roles: ['mfb_admin', 'compliance_officer', 'auditor'],
   },
 ]

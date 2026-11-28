@@ -49,8 +49,9 @@ export default function ProductsPage() {
     async function loadData() {
       try {
         setLoading(true)
-        const org = await getPublicOrg('demo-mfb')
-        const orgId = org?.id || 'demo-mfb'
+        const orgSlug = import.meta.env.VITE_DEFAULT_ORG_SLUG ?? 'demo-mfb'
+        const org = await getPublicOrg(orgSlug)
+        const orgId = org?.id || orgSlug
 
         const [productsData, typesRes] = await Promise.all([
           getActiveProducts(orgId),

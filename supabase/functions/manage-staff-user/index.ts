@@ -4,10 +4,24 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 // Responsibility: admin edge function for managing staff user accounts.
 // Called only from the staff portal. All secrets (service_role key) live server-side
 // and are never exposed to the frontend.
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
+// CORS: only origins listed in ALLOWED_ORIGINS (comma-separated) are reflected back.
+// Safe fallback: when ALLOWED_ORIGINS is unset, no origin is echoed (deny-all).
+const allowedOrigins = (Deno.env.get('ALLOWED_ORIGINS') ?? '')
+  .split(',')
+  .map((o) => o.trim())
+  .filter(Boolean)
+
+function corsHeadersFor(request: Request): Record<string, string> {
+  const origin = request.headers.get('Origin') ?? ''
+  const headers: Record<string, string> = {
+    'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
+    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  }
+  if (origin && allowedOrigins.includes(origin)) {
+    headers['Access-Control-Allow-Origin'] = origin
+    headers['Vary'] = 'Origin'
+  }
+  return headers
 }
 
 const STAFF_ROLES = [
@@ -15,10 +29,10 @@ const STAFF_ROLES = [
   'reconciliation_officer', 'compliance_officer', 'support_officer', 'auditor',
 ] as const
 
-function json(data: unknown, status = 200) {
+function json(data: unknown, status = 200, request?: Request) {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'Content-Type': 'application/json', ...corsHeaders },
+    headers: { 'Content-Type': 'application/json', ...corsHeadersFor(request ?? new Request('https://example.org')) },
   })
 }
 
@@ -30,7 +44,7 @@ function callerOrgId(memberships: any[]): string | undefined {
 serve(async (req) => {
   // CORS preflight
   if (req.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: corsHeaders })
+    return new Response(null, { status: 204, headers: corsHeadersFor(req) })
   }
   if (req.method !== 'POST') {
     return json({ error: 'Method not allowed' }, 405)

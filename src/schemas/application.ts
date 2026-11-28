@@ -21,6 +21,19 @@ export const applicationSchema = z.object({
   consent_given: z.literal(true, {
     message: 'You must accept the declaration to apply',
   }),
+
+  // Payout bank account details (NUBAN). Collected at application; verified
+  // server-side before any disbursement (see migration 0009).
+  payout_bank_code: z.string().trim().optional().or(z.literal('')),
+  payout_account_number: z
+    .string()
+    .trim()
+    .regex(/^\d{10}$/, 'Account number must be exactly 10 digits')
+    .optional()
+    .or(z.literal('')),
+  bvn: z.string().trim().regex(/^\d{11}$/, 'BVN must be exactly 11 digits').optional().or(z.literal('')),
+  payout_account_name: z.string().trim().optional().or(z.literal('')),
+  payout_account_verified: z.boolean().optional().default(false),
 })
 
 export type ApplicationValues = z.infer<typeof applicationSchema>

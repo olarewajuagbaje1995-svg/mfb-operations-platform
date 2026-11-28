@@ -5,7 +5,7 @@ import { TextField, SelectField, TextAreaField } from '@/components/Field'
 import { Alert } from '@/components/feedback'
 
 // Responsibility: public contact enquiry form submitted to the existing complaints backend.
-export function ContactForm({ orgSlug = 'demo-mfb' }: { orgSlug?: string }) {
+export function ContactForm({ orgSlug = import.meta.env.VITE_DEFAULT_ORG_SLUG ?? 'demo-mfb' }: { orgSlug?: string }) {
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [success, setSuccess] = useState(false)

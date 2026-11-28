@@ -1,0 +1,247 @@
+<title>MFB Phase 0 Audit Report</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<style>
+/* Layout: single readable column, side gutters, theme-aware tokens */
+:root {
+  --bg: #ffffff;
+  --fg: #111827;
+  --muted: #4b5563;
+  --line: #e5e7eb;
+  --accent: #0f3d5c;
+  --accent-weak: #e6eef5;
+  --ok: #0f766e;
+  --ok-weak: #ecfdf5;
+  --warn: #b45309;
+  --warn-weak: #fffbeb;
+  --crit: #b91c1c;
+  --crit-weak: #fef2f2;
+  --code-bg: #f3f4f6;
+  --font-display: "Crimson Pro", Georgia, serif;
+  --font-body: "Source Sans 3", system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+  --font-code: "Source Code Pro", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0b1120;
+    --fg: #e5e7eb;
+    --muted: #9ca3af;
+    --line: #1f2937;
+    --accent: #7dd3fc;
+    --accent-weak: #16445f;
+    --ok: #34d399;
+    --ok-weak: #064e3b;
+    --warn: #fbbf24;
+    --warn-weak: #451a03;
+    --crit: #f87171;
+    --crit-weak: #450a0a;
+    --code-bg: #111827;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0b1120;
+  --fg: #e5e7eb;
+  --muted: #9ca3af;
+  --line: #1f2937;
+  --accent: #7dd3fc;
+  --accent-weak: #16445f;
+  --ok: #34d399;
+  --ok-weak: #064e3b;
+  --warn: #fbbf24;
+  --warn-weak: #451a03;
+  --crit: #f87171;
+  --crit-weak: #450a0a;
+  --code-bg: #111827;
+  color-scheme: dark;
+}
+body {
+  background: var(--bg);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 1rem;
+  line-height: 1.6;
+  margin: 0;
+  padding-block: 24px max(16px, env(safe-area-inset-top, 0px));
+  padding-left: max(16px, env(safe-area-inset-left, 0px));
+  padding-right: max(16px, env(safe-area-inset-right, 0px));
+}
+h1, h2, h3, h4 { font-family: var(--font-display); text-wrap: balance; }
+h1 { font-size: 2rem; margin: 0 0 8px 0; letter-spacing: -0.01em; }
+h2 { font-size: 1.35rem; margin: 40px 0 12px 0; color: var(--accent); }
+h3 { font-size: 1.1rem; margin: 24px 0 8px 0; color: var(--fg); }
+p { margin: 0 0 14px 0; }
+a { color: var(--accent); text-decoration: underline; }
+strong { color: var(--fg); }
+kbd, code, pre { font-family: var(--font-code); background: var(--code-bg); }
+code { font-size: 0.875em; padding: 0 4px; border-radius: 4px; }
+pre { font-size: 0.85rem; padding: 12px 16px; border-radius: 8px; overflow-x: auto; margin: 14px 0; }
+table { border-collapse: collapse; width: 100%; margin: 14px 0; font-size: 0.9rem; }
+th, td { border: 1px solid var(--line); padding: 8px 10px; text-align: left; vertical-align: top; }
+th { background: var(--accent-weak); color: var(--fg); font-family: var(--font-body); font-weight: 600; }
+tbody tr:nth-child(even) td { background: rgba(0,0,0,0.02); }
+table { min-width: 0; }
+table-container, figure { overflow-x: auto; margin: 14px 0; }
+.section { max-width: 760px; }
+.banner {
+  background: var(--accent-weak);
+  border-left: 4px solid var(--accent);
+  padding: 14px 18px;
+  border-radius: 0 8px 8px 0;
+  margin: 0 0 24px 0;
+}
+.banner strong { color: var(--accent); }
+.tag { display: inline-block; font-size: 0.75rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; padding: 2px 8px; border-radius: 6px; margin-right: 6px; }
+.tag-readonly { background: var(--ok-weak); color: var(--ok); }
+.tag-stop { background: var(--crit-weak); color: var(--crit); }
+.callout { border-left: 3px solid; padding: 10px 16px; border-radius: 0 8px 8px 0; margin: 16px 0; }
+.callout-warn { border-color: var(--warn); background: var(--warn-weak); color: var(--warn); }
+.callout-crit { border-color: var(--crit); background: var(--crit-weak); color: var(--crit); }
+.callout-info { border-color: var(--accent); background: var(--accent-weak); color: var(--fg); }
+.eyebrow { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.12em; text-transform: uppercase; color: var(--muted); margin: 0 0 6px 0; }
+hr { border: none; border-top: 1px solid var(--line); margin: 32px 0; }
+.status-grid { display: flex; gap: 12px; flex-wrap: wrap; margin: 16px 0; }
+.status-box { flex: 1 1 150px; border: 1px solid var(--line); background: var(--bg); border-radius: 8px; padding: 12px 14px; min-width: 0; }
+.status-box .n { font-family: var(--font-display); font-size: 1.5rem; font-weight: 700; color: var(--accent); display: block; }
+.status-box .l { font-size: 0.8rem; color: var(--muted); margin-top: 4px; }
+.small { font-size: 0.85rem; color: var(--muted); }
+.mermaid { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 16px; overflow-x: auto; }
+@media (max-width: 600px) {
+  h1 { font-size: 1.5rem; }
+  h2 { font-size: 1.2rem; margin: 30px 0 10px 0; }
+}
+</style>
+
+<header class="banner">
+  <strong>Phase 0 &mdash; Complete &middot; Read-only audit &middot; No implementation changes made</strong>
+  <p style="margin:6px 0 0 0; font-size:0.9rem; color:var(--muted);">MFB Operations Platform &mdash; CLOBANS FINANCE &middot; Kuje, Abuja, Nigeria &middot; Repository: <code>C:\dev\mfb-platform\mfb-operations-platform</code> &middot; Audited 2026-11-28</p>
+</header>
+
+<div class="section">
+<p><span class="eyebrow">Purpose</span>This is the Phase 0 &mdash; Project Audit and Implementation Plan report for the MFB Operations Platform upgrade. All inspection was performed read-only: no source code, database schema, migrations, environment variables, n8n workflows, or deployment settings were modified. Per the master upgrade specification, the project owner must review this plan before any major feature development begins. <span class="tag tag-stop">STOP &mdash; approval requested before Phase 1</span></p>
+
+<h2>1. What already exists</h2>
+<p>The core loan-application lifecycle (apply &rarr; review &rarr; assess &rarr; decide &rarr; track) is functionally complete end-to-end. The platform runs on React 19 + TypeScript + Vite + Tailwind CSS v4 (SPA on Vercel), backed by Supabase (PostgreSQL, Auth, Storage, Edge Functions, PL/pgSQL RPCs) with n8n automation.</p>
+
+<h3>Working (shippable as-is)</h3>
+<table>
+<thead><tr><th>Feature</th><th>Evidence</th></tr></thead>
+<tbody>
+<tr><td>Public landing &amp; marketing pages</td><td>HomePage, About, Management, Products, HowItWorks, Eligibility, FAQ, Contact</td></tr>
+<tr><td>Public loan application (5-step wizard)</td><td>ApplyPage &rarr; submit_public_application RPC</td></tr>
+<tr><td>Document upload + client-side OCR</td><td>DocumentUploader, documents bucket, signed URLs 300s, tesseract.js/pdfjs-dist</td></tr>
+<tr><td>Application tracking (public)</td><td>TrackPage &rarr; track_application RPC</td></tr>
+<tr><td>Public complaint submit + track</td><td>SubmitComplaint/TrackComplaint pages, idempotency key crypto.randomUUID()</td></tr>
+<tr><td>Staff login &amp; session</td><td>LoginPage, AuthProvider, Supabase Auth</td></tr>
+<tr><td>Staff pipeline</td><td>PipelinePage, getPipeline</td></tr>
+<tr><td>Application detail &amp; document review</td><td>ApplicationDetailPage, DocumentReview, updateDocumentReviewStatus</td></tr>
+<tr><td>Credit assessment</td><td>CreditAssessment &rarr; submit_credit_assessment RPC</td></tr>
+<tr><td>Approve / decline</td><td>decide_application RPC</td></tr>
+<tr><td>Disbursement simulation</td><td>simulate_disbursement RPC (simulation only)</td></tr>
+<tr><td>Complaints board (investigate / resolve)</td><td>ComplaintsBoard</td></tr>
+<tr><td>Staff settings (loan products/types)</td><td>SettingsPage (mfb_admin only)</td></tr>
+<tr><td>Audit trail</td><td>AuditLogsPage &rarr; application_status_history</td></tr>
+<tr><td>Staff CMS (FAQ / About / Management)</td><td>FaqContentEditor, AboutContentEditor, ManagementTeamPage</td></tr>
+<tr><td>Staff profile management</td><td>ProfilePage, manage-staff-user edge function</td></tr>
+</tbody>
+</table>
+
+<h3>Partial (functional but with caveats)</h3>
+<table>
+<thead><tr><th>Feature</th><th>Caveat</th></tr></thead>
+<tbody>
+<tr><td>Authentication / authorization</td><td>ProtectedRoute is UX-only; real enforcement is RLS &mdash; NOT VERIFIED (no migrations in repo)</td></tr>
+<tr><td>Staff CMS content</td><td>management_team table empty/unpublished; falls back to placeholder local data</td></tr>
+<tr><td>Product data</td><td>src/data/products.ts figures/rates are placeholders</td></tr>
+<tr><td>Dashboard metrics</td><td>RPC + direct complaints-count fallback (dual query path)</td></tr>
+<tr><td>Storage</td><td>management-photos bucket visibility NOT VERIFIED</td></tr>
+<tr><td>Edge function</td><td>CORS allow-all on a service_role function (manage-staff-user)</td></tr>
+</tbody>
+</table>
+
+<h3>Missing (not present / not verifiable)</h3>
+<ul>
+<li>Database migration files (DDL, RLS policies, RPC definitions) &mdash; schema unreproducible; RLS unverifiable</li>
+<li>n8n workflow export files &mdash; automation logic not version-controlled</li>
+<li>.env / .env.example &mdash; required env vars must be inferred from source</li>
+<li>CI/CD configuration &mdash; no automated build/test/deploy verification</li>
+<li>Test files (*.test.*, *.spec.*) &mdash; no regression safety net</li>
+<li>API documentation &mdash; no OpenAPI/Swagger/docs</li>
+<li>Email service, SMS provider, payment/disbursement gateway &mdash; simulate_disbursement is simulated only</li>
+<li>CAPTCHA on public forms; MFA / social login</li>
+</ul>
+
+<h2>2. Architecture at a glance</h2>
+<pre class="mermaid">graph TD
+  B[Browser: React SPA, Vite] -->|HTTPS REST + Realtime| S[Supabase: Auth, PostgreSQL, Storage, Edge Functions, RPCs]
+  S -->|Webhooks HTTPS| N[n8n automation]
+  S -.->|RLS + secure functions| E[Enforcement: server-side, never frontend-only]
+  style B fill:#e6eef5,stroke:#0f3d5c
+  style S fill:#e6eef5,stroke:#0f3d5c
+  style N fill:#fffbeb,stroke:#b45309
+  style E fill:#ecfdf5,stroke:#0f766e</pre>
+
+<p class="small">n8n instance and workflows are NOT in the repository &mdash; webhook references (new-application, health, outbox-wake) exist only in environment config.</p>
+
+<h2>3. Database gap analysis</h2>
+<p class="tag tag-readonly">Schema below is REVERSE-ENGINEERED from frontend queries &mdash; NOT VERIFIED against the live database</p>
+<p>No migration DDL files, RLS policy definitions, or RPC function bodies exist in the repository. Column names, types, constraints, indexes, triggers, and RLS policies must be confirmed against the live Supabase project (linked project oocarjloqtepkecthuur) before any schema change.</p>
+<p><strong>Inferred core tables:</strong> organizations, organization_members, member_roles, platform_roles, customers, loan_types, loan_products, loan_applications, application_documents, application_status_history, application_notes, complaints, faq_items, about_page_content, management_team. <strong>Storage buckets:</strong> documents (signed URLs, 300s), management-photos. <strong>RPCs:</strong> get_public_org, submit_public_application, track_application, submit_public_complaint, track_complaint, transition_application, submit_credit_assessment, decide_application, simulate_disbursement, get_dashboard_metrics.</p>
+<p><strong>Proposed new tables (not yet created):</strong> disbursements, disbursement_approvals, bank_account_verifications, bank_directory, payment_provider_configs (non-secret config only), payment_transactions, repayment_schedules, repayments, repayment_allocations, repayment_reversals, collections_assignments, collections_logs, promise_to_pay, notification_logs, chart_of_accounts, journal_entries, ledger_entries, expenses, bank_transactions, reconciliation_records, daily_portfolio_snapshots, report_generation_logs, audit_logs, integration_event_logs, webhook_events, eod_processing_logs.</p>
+<div class="callout callout-crit"><strong>Migration plan:</strong> (1) Capture the live Supabase schema (DDL, RLS policies, RPCs) into migration files committed to the repo &mdash; this is the rollback baseline. (2) Add .env.example (variable names only). (3) Verify RLS enforcement in the live project before production. (4) Then add new module tables one phase at a time, each with its own migration, RLS policies, secure RPC functions, and idempotency keys for payment operations.</div>
+
+<h2>4. Role &amp; permission analysis</h2>
+<p><strong>Existing roles (org-scoped via member_roles):</strong> mfb_admin, branch_manager, loan_officer, loan_approver, kyc_reviewer, reconciliation_officer, compliance_officer, support_officer, auditor, customer. Platform-level admin via platform_roles (isPlatformAdmin). Auth loads memberships in AuthProvider; exposed via useAuth() as hasRole(), isStaffSession(), isPlatformAdmin(), activeOrg.</p>
+<p><strong>Enforcement gap:</strong> ProtectedRoute is client-side UX only &mdash; real authorization must be RLS + database functions (not verifiable from frontend source).</p>
+<p><strong>Proposed new permissions:</strong> manage_organisation, manage_staff, view_all_loans, manage_applications, review_kyc, perform_credit_assessment, initiate_disbursement, approve_disbursement, manage_repayments, manage_collections, manage_accounting, perform_reconciliation, view_management_reports, manage_loan_products, view_own_loan.</p>
+<div class="callout callout-info"><strong>Maker-checker (disbursement):</strong> the maker (loan officer who initiates) cannot approve their own request; only authorised roles (approve_disbursement) can approve/reject; a rejected request triggers no transfer; a changed amount requires a new approval cycle; every action recorded in audit tables; enforced server-side via RPC + RLS.</div>
+
+<h2>5. Financial business rules (pending client confirmation)</h2>
+<ul>
+<li><strong>Currency:</strong> Nigerian Naira (NGN); formatting via formatNaira() (Intl en-NG NGN). Monetary representation (integer kobo vs numeric) to confirm.</li>
+<li><strong>Interest methods:</strong> flat and reducing_balance supported in loanCalculator.ts (client-side estimation only &mdash; server-side calculation required for disbursement amounts). Method is per loan product; default to confirm.</li>
+<li><strong>Application statuses:</strong> new_application &rarr; ... &rarr; completed; terminal statuses declined, cancelled; final statuses completed, declined, cancelled. Every transition logged in application_status_history.</li>
+<li><strong>Payment allocation (waterfall):</strong> penalties &rarr; interest &rarr; principal, oldest first; partial payments allowed; to confirm.</li>
+<li><strong>DPD buckets:</strong> current, 1&ndash;30, 31&ndash;60, 61&ndash;90, 90+. PAR = overdue principal &divide; total outstanding principal &times; 100 (convention to confirm).</li>
+<li><strong>Ledger:</strong> double-entry, debits = credits; posted entries immutable; corrections via reversals only; all amounts validated server-side.</li>
+<li><strong>Payment safety:</strong> idempotency keys on payment operations; provider + internal transaction references; webhook signatures verified server-side; no duplicate processing.</li>
+</ul>
+<div class="callout callout-warn"><strong>To confirm with the client before implementation:</strong> official brand name (CLOBANS vs CLOBAN FINANCE); monetary representation; interest method default per product; processing fee policy; repayment waterfall and partial-payment acceptance; DPD/PAR convention; maker-checker role assignment per branch; payment provider selection (Paystack / Flutterwave / Monnify / bank direct); notification channels (SMS / WhatsApp / email); replace hardcoded demo-mfb org slug with env-configurable org.</div>
+
+<h2>6. Integration requirements &amp; status</h2>
+<p class="tag tag-readonly">No credentials captured or disclosed. Secret keys belong in Edge Function secrets / server-side secret manager only &mdash; never in React env vars.</p>
+<table>
+<thead><tr><th>Capability</th><th>Provider(s)</th><th>Status</th><th>Notes</th></tr></thead>
+<tbody>
+<tr><td>Auth / database / storage</td><td>Supabase</td><td>Verified (frontend)</td><td>RLS not verifiable from repo</td></tr>
+<tr><td>Staff user management</td><td>Supabase Edge Function</td><td>Verified (sandbox)</td><td>CORS allow-all needs tightening</td></tr>
+<tr><td>Automation webhooks</td><td>n8n</td><td>Not started</td><td>Instance/workflows not in repo; secret management TBD</td></tr>
+<tr><td>Bank account resolution (NUBAN)</td><td>Paystack / Flutterwave / Monnify</td><td>Awaiting client credentials</td><td>Provider not selected; sandbox keys not collected</td></tr>
+<tr><td>Outgoing transfers / disbursement</td><td>Paystack / Flutterwave / Monnify / bank direct</td><td>Awaiting client credentials</td><td>simulate_disbursement is simulation only</td></tr>
+<tr><td>Transaction enquiry</td><td>TBD</td><td>Awaiting client credentials</td><td>Part of provider selection</td></tr>
+<tr><td>Notifications (SMS / WhatsApp / Email)</td><td>TBD</td><td>Not started</td><td>No provider found in source</td></tr>
+<tr><td>Bank statement import</td><td>File-based</td><td>Not started</td><td>No import pipeline exists</td></tr>
+</tbody>
+</table>
+<p class="small">Full requirements register: docs/API_AND_CREDENTIAL_REQUIREMENTS.md &middot; per-item status: docs/INTEGRATION_STATUS.md</p>
+
+<h2>7. Phase-by-phase implementation checklist</h2>
+<table>
+<thead><tr><th>Phase</th><th>Name</th><th>Status</th></tr></thead>
+<tbody>
+<tr><td>0</td><td>Project Audit &amp; Implementation Plan</td><td><span class="tag tag-readonly">Complete &mdash; approval requested</span></td></tr>
+<tr><td>1</td><td>Database Foundation &amp; Security (migrations, RLS verification, .env.example, CORS tightening)</td><td>Pending client approval</td></tr>
+<tr><td>2</td><td>Repayment Engine &amp; Allocations</td><td>Not started</td></tr>
+<tr><td>3</td><td>Disbursement &amp; Payment Integration</td><td>Not started</td></tr>
+<tr><td>4</td><td>Collections Module</td><td>Not started</td></tr>
+<tr><td>5</td><td>Accounting Module</td><td>Not started</td></tr>
+<tr><td>6</td><td>Management Reporting</td><td>Not started</td></tr>
+<tr><td>7</td><td>Polish, Testing &amp; UAT</td><td>Not started</td></tr>
+<tr><td>8</td><td>Production Readiness</td><td>Not started</td></tr>
+</tbody>
+</table>
+<p class="small">Work proceeds one phase at a time; each feature is tested before continuing; a stop-and-request-approval checkpoint follows every phase. Full phase-by-phase plan: docs/PHASE_COMPLETION_LOG.md.</p>
+
+<hr>
+<p class="small"><strong>Deliverables produced this phase (in repo):</strong> docs/PROJECT_ARCHITECTURE.md &middot; docs/DATABASE_SCHEMA.md &middot; docs/ROLE_PERMISSION_MATRIX.md &middot; docs/FINANCIAL_BUSINESS_RULES.md &middot; docs/API_AND_CREDENTIAL_REQUIREMENTS.md &middot; docs/INTEGRATION_STATUS.md &middot; docs/TESTING_REPORT.md &middot; docs/DEPLOYMENT_GUIDE.md &middot; docs/KNOWN_ISSUES.md &middot; docs/PHASE_COMPLETION_LOG.md &middot; README.md (project header + docs index). No application code was changed.</p>
+<p class="small"><strong>Read-only compliance:</strong> This audit was performed strictly read-only. No source code was modified; no migrations executed; no Supabase data/settings changed; no n8n workflows modified; no new features introduced. No credentials or secret values were captured or disclosed. All unverifiable items are labeled NOT VERIFIED or UNKNOWN.</p>
+</div>

@@ -1,6 +1,33 @@
 import { supabase } from '@/lib/supabase'
 import type { ApplicationValues } from '@/schemas/application'
 
+// ---------------------------------------------------------------------------
+// Schema-resilient query helper
+// ---------------------------------------------------------------------------
+//
+// The live Supabase schema (ddplmqbamnegfkseikei) may not have every column
+// that the migrations assume. Wrap ordered fetches in safeOrderedQuery so a
+// missing order column falls back to unordered results.
+
+async function safeOrderedQuery<T>(
+  withOrder: () => any,
+  withoutOrder: () => any
+): Promise<T[]> {
+  try {
+    const result = await withOrder()
+    const { data, error }: { data: T[] | null; error: any } = result
+    if (error) throw error
+    return data ?? []
+  } catch {
+    const result = await withoutOrder()
+    const { data, error }: { data: T[] | null; error: any } = result
+    if (error) throw error
+    return data ?? []
+  }
+}
+
+// ---------------------------------------------------------------------------
+
 export async function getPublicOrg(slug: string) {
   const { data, error } = await supabase.rpc('get_public_org', { p_slug: slug })
   if (error) throw new Error('Could not load bank details.')
@@ -9,15 +36,24 @@ export async function getPublicOrg(slug: string) {
 }
 
 export async function getActiveProducts(orgId: string) {
-  const { data, error } = await supabase
-    .from('loan_products')
-    .select('id, code, name, description, eligibility_notes, min_amount, max_amount, min_term_months, max_term_months, annual_interest_pct, interest_method, fee_pct')
-    .eq('org_id', orgId)
-    .eq('is_active', true)
-    .order('name')
-    
-  if (error) throw new Error('Could not load loan products.')
-  return data || []
+  const rows = await safeOrderedQuery<any>(
+    () =>
+      supabase
+        .from('loan_products')
+        .select('id, code, name, description, eligibility_notes, min_amount, max_amount, min_term_months, max_term_months, annual_interest_pct, interest_method, fee_pct')
+        .eq('org_id', orgId)
+        .eq('is_active', true)
+        .order('name'),
+    () =>
+      supabase
+        .from('loan_products')
+        .select('id, code, name, description, eligibility_notes, min_amount, max_amount, min_term_months, max_term_months, annual_interest_pct, interest_method, fee_pct')
+        .eq('org_id', orgId)
+        .eq('is_active', true)
+  )
+
+  if (!rows) throw new Error('Could not load loan products.')
+  return rows || []
 }
 
 export async function submitApplication(orgSlug: string, idempotencyKey: string, payload: ApplicationValues) {

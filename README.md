@@ -1,3 +1,41 @@
+# MFB Operations Platform — CLOBANS FINANCE
+
+**Repository:** `C:\dev\mfb-platform\mfb-operations-platform`  
+**Brand:** CLOBANS FINANCE (Kuje, Abuja, Nigeria — confirm official brand name with client before brand-wide changes)  
+**Audit date:** 2026-11-28  
+**Status:** Phase 0 — read-only project audit complete. See `docs/PHASE_COMPLETION_LOG.md` and `docs/KNOWN_ISSUES.md`.
+
+This is the MFB Operations Platform: a React 19 + TypeScript + Vite SPA (deployed on Vercel) backed by Supabase (PostgreSQL, Auth, Storage, Edge Functions, RPCs) with n8n automation. It handles the public loan-application lifecycle (apply → document upload → track → complaint) and the staff workflow (pipeline → document review → credit assessment → approve/decline → disbursement simulation).
+
+## Documentation (`docs/`)
+
+| Document | Purpose |
+|---|---|
+| `docs/PROJECT_ARCHITECTURE.md` | Stack, module map, data flow, auth model |
+| `docs/DATABASE_SCHEMA.md` | Inferred schema (NOT VERIFIED against live DB) + proposed new tables |
+| `docs/ROLE_PERMISSION_MATRIX.md` | Current roles, route access, proposed permissions, maker-checker rules |
+| `docs/FINANCIAL_BUSINESS_RULES.md` | Statuses, interest, waterfall allocation, DPD/PAR, ledger rules (pending client confirmation) |
+| `docs/API_AND_CREDENTIAL_REQUIREMENTS.md` | External API requirements register (no credentials captured) |
+| `docs/INTEGRATION_STATUS.md` | Per-integration status; all upgrade integrations not started |
+| `docs/TESTING_REPORT.md` | No tests exist; test stack proposed pending approval |
+| `docs/DEPLOYMENT_GUIDE.md` | Current deployment + pre-production checklist |
+| `docs/KNOWN_ISSUES.md` | Consolidated tech debt and known issues |
+| `docs/PHASE_COMPLETION_LOG.md` | Phase-by-phase completion record |
+
+## Phase Status
+
+Per the master upgrade specification, work proceeds one phase at a time with a stop-and-request-approval checkpoint after each phase:
+
+| Phase | Name | Status |
+|---|---|---|
+| 0 | Project Audit & Implementation Plan | Complete (read-only) |
+| 1 | Database Foundation & Security | Pending client approval |
+| 2–8 | Repayment engine, disbursement, collections, accounting, reporting, polish, production readiness | Not started |
+
+**No implementation changes have been made to the repository.** Do not proceed to Phase 1 until the Phase 0 plan is approved.
+
+---
+
 # React + TypeScript + Vite
 
 This template provides a minimal setup to get React working in Vite with HMR and some ESLint rules.
