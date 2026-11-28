@@ -49,7 +49,7 @@ const DEFAULT_ABOUT: AboutContent = {
     'We are a purpose-driven financing institution focused on helping small and medium enterprises acquire productive assets, manage cash flow and scale sustainably.',
   positioning_title: 'Our Positioning',
   positioning_body:
-    'We position ourselves as an accessible, responsible and transparent source of financing for Nigerian SMEs — businesses that drive employment and economic growth across Kuje, Abuja and beyond.',
+    'We position ourselves as an accessible, responsible and transparent source of financing for Nigerian SMEs — businesses that drive employment and economic growth across Gwarimpa, Abuja and beyond.',
   offerings: [
     'SME Business Loans',
     'Asset-Backed Finance',

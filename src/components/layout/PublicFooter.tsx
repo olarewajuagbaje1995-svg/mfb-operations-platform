@@ -152,12 +152,15 @@ export function PublicFooter() {
               </li>
               <li className="flex items-start gap-3">
                 <MapPin className="mt-0.5 h-4 w-4 shrink-0 text-[#FFD036]" />
-                <span
-                  className="leading-6 !text-white/90"
+                <a
+                  href={brand.mapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="leading-6 !text-white/90 transition-colors hover:!text-[#FFD036]"
                   style={{ color: '#EAF2FD' }}
                 >
                   {brand.address}
-                </span>
+                </a>
               </li>
             </ul>
           </div>

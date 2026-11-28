@@ -19,8 +19,8 @@ const signupSchema = z.object({
 })
 type SignupValues = z.infer<typeof signupSchema>
 
-// Responsibility: borrower/customer account creation. A new applicant who has
-// just submitted /apply can activate a borrower login here. The auth user is
+// Responsibility: customer account creation. A new applicant who has
+// just submitted /apply can activate a customer login here. The auth user is
 // created via Supabase Auth, and a customers record is inserted with
 // customers.id = auth.uid() so the borrower can log in and reach /borrower/loans.
 export default function SignupPage() {
@@ -109,7 +109,7 @@ export default function SignupPage() {
 
   return (
     <div className="mx-auto max-w-sm">
-      <h1 className="mb-4 text-2xl font-semibold">Create borrower account</h1>
+      <h1 className="mb-4 text-2xl font-semibold">Create customer account</h1>
       <p className="mb-6 text-sm text-muted">
         Set up your login so you can view your loans, repayment schedule, and
         payment history in the Customer Portal.

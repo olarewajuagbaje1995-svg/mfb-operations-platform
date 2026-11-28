@@ -37,7 +37,7 @@ export default function ContactPage() {
   usePageSeo({
     title: 'Contact CLOBANS FINANCE',
     description:
-      'Get in touch with CLOBANS FINANCE — phone, email, or visit our office in Kuje, Abuja.',
+      'Get in touch with CLOBANS FINANCE — phone, email, or visit our office in Gwarimpa, Abuja.',
   })
 
   useEffect(() => {
@@ -52,7 +52,7 @@ export default function ContactPage() {
       icon: MapPin,
       label: 'Head Office',
       text: brand.address,
-      href: undefined,
+      href: brand.mapsUrl,
     },
     {
       icon: Phone,
@@ -72,7 +72,7 @@ export default function ContactPage() {
     <main className="min-h-screen w-full overflow-x-hidden bg-[#F1F6FE] pb-24 font-sans text-[#101828]">
       <SEO
         title="Contact Us | CLOBANS FINANCE"
-        description="Get in touch with CLOBANS FINANCE — phone, email, office address in Kuje, Abuja, and contact enquiry form."
+        description="Get in touch with CLOBANS FINANCE — phone, email, office address in Gwarimpa, Abuja, and contact enquiry form."
       />
 
       {/* =========================================

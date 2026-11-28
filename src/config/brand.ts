@@ -9,9 +9,10 @@ export const brand = {
 
   phone: '+234 907 000 0000',
   email: 'info@clobansfinance.com',
-  hq: 'Kuje, Abuja',
-  address: 'Head Office, Kuje, Abuja, FCT, Nigeria',
+  hq: 'Block C17, Federal Staff Quarters, Setraco, Gwarimpa, Abuja',
+  address: 'Block C17, Federal Staff Quarters, Setraco, Gwarimpa, Abuja',
   website: 'https://www.clobanfinance.com',
+  mapsUrl: 'https://www.google.com/maps/search/?api=1&query=Block+C17%2C+Federal+Staff+Quarters%2C+Setraco%2C+Gwarimpa%2C+Abuja',
 
   logo: {
     primary: '/brand/image.png',
@@ -47,11 +48,12 @@ export const brand = {
     { label: 'How It Works', to: '/how-it-works' },
     { label: 'Eligibility', to: '/eligibility' },
     { label: 'Track Application', to: '/track' },
-    { label: 'Borrower Login', to: '/login' },
     { label: 'Contact Us', to: '/contact' },
   ],
 
   cta: { label: 'Apply for Financing', to: '/apply' },
+
+  customerLogin: { label: 'Customer Login', to: '/login' },
 
   products: [
     {

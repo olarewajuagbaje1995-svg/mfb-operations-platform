@@ -59,7 +59,15 @@ export function PublicHeader() {
               </a>
               <div className="flex items-center gap-1.5 text-[#344054]">
                 <MapPin className="h-3.5 w-3.5 text-[#072452]" />
-                <span>{brand.hq}</span>
+                <a
+                  href={brand.mapsUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="transition-colors hover:text-[#0052B4]"
+                  style={{ color: '#344054' }}
+                >
+                  {brand.hq}
+                </a>
               </div>
             </div>
 
@@ -116,13 +124,22 @@ export function PublicHeader() {
               })}
             </div>
 
-            <Link
-              to={brand.cta.to}
-              className="shrink-0 whitespace-nowrap rounded-xl bg-[#FFD036] px-5 py-2 text-sm font-extrabold shadow-md transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#FFE066]"
-              style={{ color: '#061E45' }}
-            >
-              {brand.cta.label}
-            </Link>
+            <div className="flex shrink-0 items-center gap-3">
+              <Link
+                to={brand.customerLogin.to}
+                className="shrink-0 whitespace-nowrap rounded-xl bg-[#FFD036] px-5 py-2 text-sm font-extrabold shadow-md transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#FFE066]"
+                style={{ color: '#061E45' }}
+              >
+                {brand.customerLogin.label}
+              </Link>
+              <Link
+                to={brand.cta.to}
+                className="shrink-0 whitespace-nowrap rounded-xl bg-[#FFD036] px-5 py-2 text-sm font-extrabold shadow-md transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#FFE066]"
+                style={{ color: '#061E45' }}
+              >
+                {brand.cta.label}
+              </Link>
+            </div>
           </div>
         </div>
       </nav>
@@ -274,11 +291,19 @@ export function MobileNavigation({ onClose }: { onClose: () => void }) {
             )
           })}
 
-          <div className="pt-4">
+          <div className="pt-4 flex gap-3">
+            <Link
+              to={brand.customerLogin.to}
+              onClick={onClose}
+              className="flex-1 rounded-xl bg-[#FFD036] px-3 py-3 text-center text-sm font-extrabold shadow-md hover:bg-[#FFE066]"
+              style={{ color: '#061E45' }}
+            >
+              {brand.customerLogin.label}
+            </Link>
             <Link
               to={brand.cta.to}
               onClick={onClose}
-              className="block rounded-xl bg-[#FFD036] px-4 py-3.5 text-center text-sm font-extrabold shadow-md hover:bg-[#FFE066]"
+              className="flex-1 rounded-xl bg-[#FFD036] px-3 py-3 text-center text-sm font-extrabold shadow-md hover:bg-[#FFE066]"
               style={{ color: '#061E45' }}
             >
               {brand.cta.label}
