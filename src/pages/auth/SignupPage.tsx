@@ -83,11 +83,20 @@ export default function SignupPage() {
             email: v.email,
             full_name: v.fullName,
             phone: v.phone,
-            kyc_status: 'pending',
+            kyc_status: 'not_started',
           })
         } catch (insertErr: any) {
           // Non-fatal: RLS may block direct customer inserts until a policy is added.
           console.warn('Customer record insert blocked by RLS (expected until DB policy is added):', insertErr)
+        }
+
+        // 2b. Link this customer profile to any existing applications/loan accounts
+        //     matching their email (idempotent SECURITY DEFINER RPC).
+        try {
+          await supabase.rpc('link_customer_account')
+        } catch (rpcErr: any) {
+          // Non-fatal: the RPC will also be called on sign-in.
+          console.warn('link_customer_account RPC failed on signup (will retry on sign-in):', rpcErr)
         }
       }
 

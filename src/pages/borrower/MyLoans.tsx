@@ -1,10 +1,10 @@
 // src/pages/borrower/MyLoans.tsx
-// Phase 7 — Borrower: view own loan accounts.
+// Phase 9 — Borrower: view own loan accounts and loan applications.
 //
-// RLS (0008_rbac_and_hardening.sql) guarantees the borrower can only read
-// rows where customer_id = auth.uid(). No other borrower's data is ever
-// returned, even if the query omits a customer_id filter.
-
+// RLS (0008/0010) guarantees the borrower can only read rows where
+// customer_id = auth.uid() or applicant_user_id = auth.uid(). No other
+// borrower's data is ever returned.
+//
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '@/lib/supabase'
@@ -15,8 +15,20 @@ import { StatusBadge } from '@/components/StatusBadge'
 import { formatNaira, formatDate } from '@/utils/format'
 import type { ApplicationStatus } from '@/types/status'
 
+type LoanRow = {
+  id: string
+  source: 'loan_account' | 'loan_application'
+  reference: string
+  status: string
+  product_id: string | null
+  amount: number | null
+  amount_label: string
+  paid: number | null
+  created_at: string | null
+}
+
 export default function MyLoans() {
-  const [loans, setLoans] = useState<any[]>([])
+  const [loans, setLoans] = useState<LoanRow[]>([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const navigate = useNavigate()
@@ -26,12 +38,49 @@ export default function MyLoans() {
     async function load() {
       try {
         setLoading(true)
-        // RLS filters to this borrower's own loans only (customer_id = auth.uid()).
-        const { data, error: err } = await supabase.from('loan_accounts').select('*')
-        if (err) throw err
-        if (!cancelled) setLoans(data ?? [])
+
+        // 1. Loan accounts where customer_id = auth.uid() (RLS-enforced).
+        // 2. Loan applications where customer_id = auth.uid() or
+        //    applicant_user_id = auth.uid() (RLS-enforced via borrower_own_loan_applications).
+        const [accountsRes, applicationsRes] = await Promise.all([
+          supabase.from('loan_accounts').select('*'),
+          supabase.from('loan_applications').select('*'),
+        ])
+
+        const accounts = accountsRes.data ?? []
+        if (accountsRes.error) throw accountsRes.error
+
+        const applications = applicationsRes.data ?? []
+        if (applicationsRes.error) throw applicationsRes.error
+
+        const rows: LoanRow[] = [
+          ...accounts.map((a) => ({
+            id: a.id,
+            source: 'loan_account' as const,
+            reference: a.loan_ref ?? a.id,
+            status: a.status,
+            product_id: a.product_id ?? null,
+            amount: a.amount_outstanding_kobo ?? null,
+            amount_label: 'Outstanding Balance',
+            paid: a.total_paid_kobo ?? null,
+            created_at: a.created_at ?? null,
+          })),
+          ...applications.map((app) => ({
+            id: app.id,
+            source: 'loan_application' as const,
+            reference: app.reference ?? app.id,
+            status: app.status,
+            product_id: app.product_id ?? null,
+            amount: Number(app.requested_amount) || null,
+            amount_label: 'Requested Amount',
+            paid: null,
+            created_at: app.created_at ?? null,
+          })),
+        ]
+
+        if (!cancelled) setLoans(rows)
       } catch (err: any) {
-        if (!cancelled) setError(err.message || 'Failed to load your loans.')
+        if (!cancelled) setError(err.message || 'Failed to load your loans and applications.')
       } finally {
         if (!cancelled) setLoading(false)
       }
@@ -40,14 +89,24 @@ export default function MyLoans() {
     return () => { cancelled = true }
   }, [])
 
-  if (loading) return <Spinner label="Loading your loans…" />
+  if (loading) return <Spinner label="Loading your loans and applications…" />
   if (error) return <Alert tone="error">{error}</Alert>
 
-  const columns: Column<any>[] = [
+  const columns: Column<LoanRow>[] = [
     {
-      key: 'loan_ref',
-      header: 'Loan Reference',
-      render: (r) => <span className="font-mono text-xs font-bold text-navy-900">{r.loan_ref}</span>,
+      key: 'reference',
+      header: 'Reference',
+      render: (r) => <span className="font-mono text-xs font-bold text-navy-900">{r.reference}</span>,
+    },
+    {
+      key: 'type',
+      header: 'Type',
+      render: (r) =>
+        r.source === 'loan_account' ? (
+          <span className="text-xs font-semibold text-[#0B2F5B]">Loan Account</span>
+        ) : (
+          <span className="text-xs font-semibold text-[#667085]">Application</span>
+        ),
     },
     {
       key: 'status',
@@ -60,36 +119,59 @@ export default function MyLoans() {
       render: (r) => <span className="text-muted">{r.product_id || '—'}</span>,
     },
     {
-      key: 'outstanding',
-      header: 'Outstanding Balance',
-      render: (r) => <span className="font-semibold text-navy-900">{formatNaira(r.amount_outstanding_kobo ?? 0)}</span>,
+      key: 'amount',
+      header: 'Amount',
+      render: (r) =>
+        r.amount == null ? (
+          <span className="text-muted">—</span>
+        ) : (
+          <span className="font-semibold text-navy-900">{formatNaira(r.amount)}</span>
+        ),
     },
     {
       key: 'paid',
       header: 'Total Paid',
-      render: (r) => <span className="text-muted">{formatNaira(r.total_paid_kobo ?? 0)}</span>,
+      render: (r) =>
+        r.paid == null ? (
+          <span className="text-muted">—</span>
+        ) : (
+          <span className="text-muted">{formatNaira(r.paid)}</span>
+        ),
     },
     {
       key: 'actions',
       header: '',
-      render: (r) => (
-        <div className="flex gap-2">
-          <Button
-            variant="secondary"
-            onClick={() => navigate(`/borrower/repayment-schedule?loan=${r.id}`)}
-            className="px-3 py-1.5 text-xs"
-          >
-            Schedule
-          </Button>
-          <Button
-            variant="secondary"
-            onClick={() => navigate(`/borrower/payment-history?loan=${r.id}`)}
-            className="px-3 py-1.5 text-xs"
-          >
-            History
-          </Button>
-        </div>
-      ),
+      render: (r) => {
+        if (r.source === 'loan_application') {
+          return (
+            <Button
+              variant="secondary"
+              onClick={() => navigate(`/track?ref=${r.reference}`)}
+              className="px-3 py-1.5 text-xs"
+            >
+              Track
+            </Button>
+          )
+        }
+        return (
+          <div className="flex gap-2">
+            <Button
+              variant="secondary"
+              onClick={() => navigate(`/borrower/repayment-schedule?loan=${r.id}`)}
+              className="px-3 py-1.5 text-xs"
+            >
+              Schedule
+            </Button>
+            <Button
+              variant="secondary"
+              onClick={() => navigate(`/borrower/payment-history?loan=${r.id}`)}
+              className="px-3 py-1.5 text-xs"
+            >
+              History
+            </Button>
+          </div>
+        )
+      },
       className: 'min-w-[150px]',
     },
   ]
@@ -97,10 +179,10 @@ export default function MyLoans() {
   return (
     <div className="space-y-6">
       <div>
-        <h1 className="text-2xl font-bold text-navy-900">My Loans</h1>
+        <h1 className="text-2xl font-bold text-navy-900">My Loans &amp; Applications</h1>
         <p className="mt-1 text-sm text-muted">
-          Your active and past loan accounts. Rows are filtered to your account only —
-          no other borrower's data is visible here.
+          Your active and past loan accounts and applications. Rows are filtered to
+          your account only — no other borrower's data is visible here.
         </p>
       </div>
 
@@ -109,9 +191,15 @@ export default function MyLoans() {
         rows={loans}
         rowKey={(r) => r.id}
         loading={loading}
-        emptyTitle="No loans found"
-        emptyDescription="You don't have any loan accounts yet. Apply for financing to get started."
-        onRowClick={(r) => navigate(`/borrower/repayment-schedule?loan=${r.id}`)}
+        emptyTitle="No loans or applications found"
+        emptyDescription="You don't have any loan accounts or applications yet. Apply for financing to get started."
+        onRowClick={(r) => {
+          if (r.source === 'loan_account') {
+            navigate(`/borrower/repayment-schedule?loan=${r.id}`)
+          } else {
+            navigate(`/track?ref=${r.reference}`)
+          }
+        }}
       />
     </div>
   )

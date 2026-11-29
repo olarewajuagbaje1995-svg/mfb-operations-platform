@@ -7,6 +7,7 @@ import { TextField } from '@/components/Field'
 import { Alert, Spinner } from '@/components/feedback'
 import { useAuth } from '@/features/auth/useAuth'
 import { loginSchema, type LoginValues } from '@/schemas/auth'
+import { supabase } from '@/lib/supabase'
 
 // Responsibility: customer-only sign-in page at /login.
 // Staff sign-in lives on the dedicated /staff/login route (not linked publicly
@@ -31,7 +32,17 @@ export default function LoginPage() {
     setError(null)
     const msg = await auth.signIn(v.email, v.password)
     if (msg) setError(msg)
-    else navigate(redirectTo, { replace: true })
+    else {
+      // Link this customer profile to any existing applications/loan accounts
+      // matching their email (idempotent SECURITY DEFINER RPC).
+      try {
+        await supabase.rpc('link_customer_account')
+      } catch (rpcErr: any) {
+        // Non-fatal: portal data is still RLS-protected; link can be retried later.
+        console.warn('link_customer_account RPC failed on sign-in:', rpcErr)
+      }
+      navigate(redirectTo, { replace: true })
+    }
   }
 
   return (

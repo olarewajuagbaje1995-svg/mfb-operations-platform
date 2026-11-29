@@ -24,6 +24,8 @@ import { formatNaira } from '@/utils/format'
 import { runOCR, extractOcrFields } from '@/utils/ocr'
 import { calculateLoan } from '@/utils/loanCalculator'
 import { bankDirectory, findBankByCode, isValidBankCode } from '@/services/banking/bankDirectory'
+import { useAuth } from '@/features/auth/useAuth'
+import { isStaffRole } from '@/services/security/rbac'
 
 const APPLY_HERO_SLIDES = [
   {
@@ -84,6 +86,11 @@ export default function ApplyPage() {
   const [payoutBankCode, setPayoutBankCode] = useState('')
   const [payoutAccountNumber, setPayoutAccountNumber] = useState('')
   const [bvn, setBvn] = useState('')
+
+  // Auth context — used to prevent staff session pollution on public applications.
+  const auth = useAuth()
+  const userRoles = auth.activeOrg?.roles ?? []
+  const isStaff = userRoles.some((r) => isStaffRole(r)) || auth.isPlatformAdmin
 
   // Staged Files for Upload
   const [idFile, setIdFile] = useState<File | null>(null)
@@ -245,6 +252,11 @@ export default function ApplyPage() {
         bvn: bvn || undefined,
         payout_account_name: '', // resolved server-side at verification
         payout_account_verified: false,
+        // Public applications must not be tied to a staff member's auth.uid().
+        // Staff session pollution is prevented by setting applicant_user_id = null
+        // when the active user holds a staff role. The customer's own account links
+        // the application later via link_customer_account().
+        applicant_user_id: isStaff ? null : undefined,
       }
 
       // 1. Submit application to create parent record & get application ID
