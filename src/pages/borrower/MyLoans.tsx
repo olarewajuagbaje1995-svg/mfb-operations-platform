@@ -8,6 +8,7 @@
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '@/lib/supabase'
+import { useAuth } from '@/features/auth/useAuth'
 import { DataTable, type Column } from '@/components/DataTable'
 import { Button } from '@/components/Button'
 import { Spinner, Alert, EmptyState } from '@/components/feedback'
@@ -32,26 +33,42 @@ export default function MyLoans() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const navigate = useNavigate()
+  const auth = useAuth()
 
   useEffect(() => {
     let cancelled = false
     async function load() {
       try {
         setLoading(true)
+        setError(null)
 
-        // 1. Loan accounts where customer_id = auth.uid() (RLS-enforced).
-        // 2. Loan applications where customer_id = auth.uid() or
-        //    applicant_user_id = auth.uid() (RLS-enforced via borrower_own_loan_applications).
+        const userId = auth.user?.id
+        if (!userId) {
+          setError('You must be signed in to view your loans and applications.')
+          setLoading(false)
+          return
+        }
+
+        // 1. Loan accounts where customer_id = user.id (RLS-enforced via
+        //    borrower_own_loan_accounts). No org filter, no status filter — a
+        //    customer with no loan_accounts row simply gets no account rows.
+        // 2. Loan applications where customer_id = user.id OR
+        //    applicant_user_id = user.id (RLS-enforced via
+        //    borrower_own_loan_applications). This keeps rows with
+        //    status = 'active_loan' and rows that have no loan_accounts row yet.
         const [accountsRes, applicationsRes] = await Promise.all([
-          supabase.from('loan_accounts').select('*'),
-          supabase.from('loan_applications').select('*'),
+          supabase.from('loan_accounts').select('*').eq('customer_id', userId),
+          supabase
+            .from('loan_applications')
+            .select('*')
+            .or(`customer_id.eq.${userId},applicant_user_id.eq.${userId}`),
         ])
 
-        const accounts = accountsRes.data ?? []
         if (accountsRes.error) throw accountsRes.error
-
-        const applications = applicationsRes.data ?? []
         if (applicationsRes.error) throw applicationsRes.error
+
+        const accounts = accountsRes.data ?? []
+        const applications = applicationsRes.data ?? []
 
         const rows: LoanRow[] = [
           ...accounts.map((a) => ({
@@ -87,7 +104,7 @@ export default function MyLoans() {
     }
     load()
     return () => { cancelled = true }
-  }, [])
+  }, [auth.user?.id])
 
   if (loading) return <Spinner label="Loading your loans and applications…" />
   if (error) return <Alert tone="error">{error}</Alert>
