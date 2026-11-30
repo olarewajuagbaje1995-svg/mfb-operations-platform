@@ -5,11 +5,16 @@
 // Test-mode fallback: the process-repayment Edge Function is not deployed on
 // the live project (ddplmqbamnegfkseikei), so a network failure ("Failed to
 // fetch", HTTP 404) falls back to writing the repayment directly to Supabase:
-//   1. insert a repayment record (repayments)
-//   2. waterfall the amount across unpaid repayment_schedule instalments
-//      (oldest first; uses the live amount_due / amount_paid columns)
-//   3. decrement loan_accounts.amount_outstanding_kobo / increment total_paid_kobo
-//   4. log the repayment to audit_trail
+//   1. insert a repayment record (repayments, status 'settled')
+//   2. the DB trigger trg_apply_repayment_to_schedule waterfalls the amount
+//      across unpaid repayment_schedule instalments (oldest first); the client
+//      must NOT PATCH repayment_schedule — it collides with the trigger and
+//      can fail with check constraint violation 23514
+//   3. re-query repayment_schedule for the post-trigger instalment state
+//      (paid = principal_paid + interest_paid + fee_paid) for allocation
+//      reporting
+//   4. decrement loan_accounts.amount_outstanding_kobo / increment total_paid_kobo
+//   5. log the repayment to audit_trail
 // All writes are org-scoped and idempotent on idempotency_key.
 import { supabase } from '@/lib/supabase'
 
@@ -120,13 +125,14 @@ async function testModeFallback(
     .single()
   if (repayErr) throw new Error(`Repayment record insert failed: ${repayErr.message}`)
 
-  // 2. Waterfall the payment across unpaid instalments (oldest first).
+  // 2. Re-query repayment_schedule for the post-trigger instalment state.
+  //    The DB trigger trg_apply_repayment_to_schedule already waterfalled the
+  //    settled repayment across the schedule's component columns
+  //    (principal_paid, interest_paid, fee_paid) and status, so the client
+  //    must NOT PATCH repayment_schedule here — a concurrent client update
+  //    can collide with the trigger and fail with check constraint 23514.
   //    `amount_paid` is GENERATED ALWAYS (= principal_paid + interest_paid +
-  //    fee_paid), so it must never appear in an `.update(...)` payload. The
-  //    payment is instead waterfalled against principal_paid, interest_paid
-  //    and fee_paid (principal first, then interest, then fee). PostgREST
-  //    does not support SQL `as` aliases inside `.select(...)`, so columns
-  //    are read directly from each row.
+  //    fee_paid), so `paid` is computed from the component columns.
   let instalments: {
     id: string
     due: number
@@ -156,49 +162,10 @@ async function testModeFallback(
     feePaid: Number(r.fee_paid ?? 0),
   }))
 
-  let remaining = amountKobo
-  for (const inst of instalments) {
-    if (remaining <= 0) break
-    const payable = Math.max(0, inst.due - inst.paid)
-    if (payable <= 0) continue
-    const pay = Math.min(remaining, payable)
-
-    // Waterfall `pay` across the instalment's unpaid components (principal,
-    // then interest, then fee) so the GENERATED ALWAYS amount_paid stays
-    // consistent (= principal_paid + interest_paid + fee_paid). Each component
-    // is clamped so its persisted value can never exceed *_due or drop below 0,
-    // keeping repayment_schedule rows valid under repayment_schedule_check.
-    const principalOutstanding = Math.max(0, inst.principalDue - inst.principalPaid)
-    const interestOutstanding = Math.max(0, inst.interestDue - inst.interestPaid)
-    const feeOutstanding = Math.max(0, inst.feeDue - inst.feePaid)
-
-    const addPrincipal = Math.min(pay, principalOutstanding)
-    const addInterest = Math.min(pay - addPrincipal, interestOutstanding)
-    const addFee = pay - addPrincipal - addInterest // remainder; <= feeOutstanding since pay <= payable
-
-    const nextPrincipalPaid = Math.min(inst.principalDue, Math.max(0, inst.principalPaid + addPrincipal))
-    const nextInterestPaid = Math.min(inst.interestDue, Math.max(0, inst.interestPaid + addInterest))
-    const nextFeePaid = Math.min(inst.feeDue, Math.max(0, inst.feePaid + addFee))
-
-    // Deduct `remaining` by exactly the deltas actually applied to the row, so
-    // funds are never pushed past a component's *_due column.
-    const applied =
-      (nextPrincipalPaid - inst.principalPaid) +
-      (nextInterestPaid - inst.interestPaid) +
-      (nextFeePaid - inst.feePaid)
-
-    const { error: updErr } = await supabase
-      .from('repayment_schedule')
-      .update({
-        principal_paid: Math.round(nextPrincipalPaid),
-        interest_paid: Math.round(nextInterestPaid),
-        fee_paid: Math.round(nextFeePaid),
-        status: inst.paid + applied >= inst.due ? 'paid' : 'partially_paid',
-      })
-      .eq('id', inst.id)
-    if (updErr) throw new Error(`Instalment update failed: ${updErr.message}`)
-    remaining -= applied
-  }
+  // Amount allocated to instalments by the trigger; anything left over is
+  // unallocated against the schedule (held server-side, never discarded here).
+  const allocatedKobo = instalments.reduce((sum, inst) => sum + inst.paid, 0)
+  const remaining = Math.max(0, amountKobo - allocatedKobo)
 
   // 3. Update loan account totals (borrower-facing balance).
   //    The full repayment reduces the outstanding balance (clamped at 0) and
