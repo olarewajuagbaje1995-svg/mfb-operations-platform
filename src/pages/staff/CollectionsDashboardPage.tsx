@@ -134,9 +134,12 @@ export default function CollectionsDashboardPage() {
 
   // Resolve a loan account's display details (real loan ref, borrower name,
   // Naira outstanding balance) for an assignment's application id.
-  const loanByApplicationId = new Map(
-    loanAccounts.map((a) => [a.applicationId, a]).filter(([, a]) => a != null),
-  )
+  const loanByApplicationId = new Map<string, CollectionsLoanAccount>()
+  for (const a of loanAccounts) {
+    if (a.applicationId != null) {
+      loanByApplicationId.set(a.applicationId, a)
+    }
+  }
 
   function assignmentDisplay(a: CollectionsAssignment) {
     const loan = a.loanApplicationId ? loanByApplicationId.get(a.loanApplicationId) : undefined
@@ -425,7 +428,7 @@ export default function CollectionsDashboardPage() {
                       </td>
                       <td className="p-3 text-xs text-ink">
                         {bucket ? (
-                          <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium border ${b.colour}`}>
+                          <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium border ${bucket.colour}`}>
                             {bucket.label}
                           </span>
                         ) : (

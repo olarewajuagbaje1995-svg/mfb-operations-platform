@@ -21,7 +21,11 @@ export function formatNairaFromKobo(kobo: number | string | null | undefined): s
 
 export function formatOfficerName(
   userId: string | null | undefined,
-  currentUser: { id: string | null | undefined; user_metadata?: Record<string, any> | null } | null | undefined,
+  currentUser: {
+    id: string | null | undefined
+    email?: string | null
+    user_metadata?: Record<string, any> | null
+  } | null | undefined,
 ): string {
   if (!userId) return '—'
   if (currentUser?.id && userId === currentUser.id) {

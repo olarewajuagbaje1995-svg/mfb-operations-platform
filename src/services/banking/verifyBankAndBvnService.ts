@@ -92,7 +92,7 @@ async function testModeFallback(
     status: 'verified',
     bvnMatch: null,
     bvnMasked,
-    borrowerName,
+    borrowerName: borrowerName ?? null,
   }
 }
 
