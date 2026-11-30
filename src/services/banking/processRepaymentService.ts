@@ -30,6 +30,8 @@ export interface ProcessRepaymentResult {
   provider: string
   status: string
   newBalanceKobo: number
+  /** Outstanding balance read back from loan_accounts (Naira), not a client-side computation. */
+  newOutstandingBalance: number
   message: string
 }
 
@@ -84,6 +86,7 @@ async function testModeFallback(
       provider: 'test_mode',
       status: existing.status ?? 'settled',
       newBalanceKobo: Number(account.amount_outstanding_kobo ?? 0),
+      newOutstandingBalance: Number(account.amount_outstanding_kobo ?? 0) / 100,
       message: 'Repayment already recorded (idempotent retry — no duplicate written).',
     }
   }
@@ -189,7 +192,10 @@ async function testModeFallback(
   }
 
   // 3. Update loan account totals (borrower-facing balance).
-  const paidTotal = Math.round(amountKobo - remaining)
+  //    The full repayment reduces the outstanding balance (clamped at 0) and
+  //    increases total_paid even when every instalment is already paid and the
+  //    whole amount is unallocated against the schedule (`remaining > 0`).
+  const paidTotal = amountKobo
   const newOutstanding = Math.max(0, Math.round(Number(account.amount_outstanding_kobo ?? 0) - paidTotal))
   const newTotalPaid = Math.round(Number(account.total_paid_kobo ?? 0) + paidTotal)
   const { error: loanErr } = await supabase
@@ -201,6 +207,15 @@ async function testModeFallback(
     })
     .eq('id', loanAccountId)
   if (loanErr) throw new Error(`Loan account update failed: ${loanErr.message}`)
+
+  // Read back the persisted outstanding balance so the confirmation message
+  // reflects the real database value rather than a client-side computation.
+  const { data: refreshedAccount } = await supabase
+    .from('loan_accounts')
+    .select('amount_outstanding_kobo')
+    .eq('id', loanAccountId)
+    .maybeSingle()
+  const outstandingKobo = Number(refreshedAccount?.amount_outstanding_kobo ?? newOutstanding)
 
   // 4. Audit trail. audit_trail columns: org_id, application_id, action,
   //    actor_id, details, created_at.
@@ -218,7 +233,7 @@ async function testModeFallback(
         reference,
         idempotency_key: key,
         payment_method: paymentMethod ?? 'bank_transfer',
-        new_balance_kobo: newOutstanding,
+        new_balance_kobo: outstandingKobo,
         paid_total_kobo: paidTotal,
       },
       created_at: now,
@@ -234,10 +249,11 @@ async function testModeFallback(
     idempotencyKey: key,
     provider: 'test_mode',
     status: remaining > 0 ? 'processing' : 'settled',
-    newBalanceKobo: newOutstanding,
+    newBalanceKobo: outstandingKobo,
+    newOutstandingBalance: outstandingKobo / 100,
     message: remaining > 0
-      ? `Repayment of ₦${(amountKobo / 100).toFixed(2)} partially applied (₦${(paidTotal / 100).toFixed(2)}); ₦${(remaining / 100).toFixed(2)} unallocated.`
-      : `Repayment of ₦${(amountKobo / 100).toFixed(2)} recorded in test mode. New outstanding balance: ₦${(newOutstanding / 100).toFixed(2)}.`,
+      ? `Repayment of ₦${(amountKobo / 100).toFixed(2)} recorded; ₦${(paidTotal / 100).toFixed(2)} applied to the loan balance; ₦${(remaining / 100).toFixed(2)} unallocated against the schedule. New outstanding balance: ₦${(outstandingKobo / 100).toFixed(2)}.`
+      : `Repayment of ₦${(amountKobo / 100).toFixed(2)} recorded in test mode. New outstanding balance: ₦${(outstandingKobo / 100).toFixed(2)}.`,
   }
 }
 
