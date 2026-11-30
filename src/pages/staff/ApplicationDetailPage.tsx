@@ -11,7 +11,8 @@ import {
 import { Spinner, Alert } from '@/components/feedback'
 import { Button } from '@/components/Button'
 import { StatusBadge } from '@/components/StatusBadge'
-import { formatNaira, formatDate } from '@/utils/format'
+import { formatNaira, formatNairaFromKobo, formatDate } from '@/utils/format'
+import { checkCreditBureau, type CreditBureauResult } from '@/services/banking/checkCreditBureauService'
 import type { ApplicationStatus } from '@/types/status'
 
 export default function ApplicationDetailPage() {
@@ -26,6 +27,9 @@ export default function ApplicationDetailPage() {
   const [noteBody, setNoteBody] = useState('')
   const [decisionReason, setDecisionReason] = useState('')
   const [showDecisionModal, setShowDecisionModal] = useState<'approve' | 'decline' | null>(null)
+  const [creditResult, setCreditResult] = useState<CreditBureauResult | null>(null)
+  const [checkLoading, setCheckLoading] = useState(false)
+  const [checkError, setCheckError] = useState<string | null>(null)
 
   // Custom Centered Transition Modal State
   const [transitionTarget, setTransitionTarget] = useState<string | null>(null)
@@ -84,6 +88,10 @@ export default function ApplicationDetailPage() {
 
   async function handleDecision(decision: 'approve' | 'decline') {
     if (!id || !activeOrg || !decisionReason.trim()) return
+    if (decision === 'approve' && !canApprove) {
+      alert('Approval blocked: underwriting recommends decline due to high external/internal debt exposure. Resolve the flagged exposure before approving.')
+      return
+    }
     try {
       setActionLoading(true)
       await decideApplication(id, activeOrg.orgId, decision, decisionReason.trim())
@@ -110,6 +118,41 @@ export default function ApplicationDetailPage() {
       setActionLoading(false)
     }
   }
+
+  // Run a credit bureau & external debt check for this application (Module 4).
+  // amount fields on loan_applications are in Naira; the service expects kobo.
+  async function handleRunCreditCheck() {
+    if (!id || !activeOrg || !app) return
+    if (!app.bvn) {
+      setCheckError('No BVN on file for this applicant — a credit bureau check requires a BVN.')
+      return
+    }
+    setCheckLoading(true)
+    setCheckError(null)
+    try {
+      const result = await checkCreditBureau({
+        applicationId: app.id,
+        customerId: app.customer_id ?? null,
+        bvn: app.bvn,
+        orgId: activeOrg.orgId,
+        requestedAmountKobo: Math.round(Number(app.requested_amount ?? 0) * 100),
+        requestedTermMonths: Number(app.requested_term_months ?? 12),
+        monthlyIncomeKobo: Math.round(Number(app.monthly_income ?? 0) * 100),
+        monthlyExpensesKobo: Math.round(Number(app.monthly_expenses ?? 0) * 100),
+        payoutVerified: Boolean(app.payout_account_verified),
+      })
+      setCreditResult(result)
+      await loadDetails()
+    } catch (err: any) {
+      setCheckError(err.message || 'Credit bureau check failed.')
+    } finally {
+      setCheckLoading(false)
+    }
+  }
+
+  // Approval guardrail: an application whose credit check recommends decline
+  // due to high exposure cannot be approved through the normal flow.
+  const canApprove = app ? app.underwriting_recommendation !== 'decline_high_exposure' : false
 
   if (loading) return <Spinner label="Loading application workspace..." />
   if (error || !app) return <div className="p-6"><Alert tone="error">{error || 'Application not found.'}</Alert></div>
@@ -145,13 +188,31 @@ export default function ApplicationDetailPage() {
           )}
           {app.status === 'assessed' && (
             <>
-              <Button variant="primary" onClick={() => setShowDecisionModal('approve')}>Approve Loan</Button>
+              <Button
+                variant="primary"
+                disabled={!canApprove}
+                onClick={() => {
+                  if (!canApprove) return
+                  setShowDecisionModal('approve')
+                }}
+              >
+                Approve Loan
+              </Button>
               <Button variant="danger" onClick={() => setShowDecisionModal('decline')}>Decline Loan</Button>
             </>
           )}
           {app.status === 'awaiting_approval' && (
             <>
-              <Button variant="primary" onClick={() => setShowDecisionModal('approve')}>Approve Loan</Button>
+              <Button
+                variant="primary"
+                disabled={!canApprove}
+                onClick={() => {
+                  if (!canApprove) return
+                  setShowDecisionModal('approve')
+                }}
+              >
+                Approve Loan
+              </Button>
               <Button variant="danger" onClick={() => setShowDecisionModal('decline')}>Decline Loan</Button>
             </>
           )}
@@ -163,6 +224,13 @@ export default function ApplicationDetailPage() {
           )}
         </div>
       </div>
+
+      {/* Approval guardrail warning */}
+      {app.underwriting_recommendation === 'decline_high_exposure' && app.credit_checked_at && (
+        <Alert tone="error">
+          Approval blocked: underwriting recommends decline due to high external/internal debt exposure. Resolve the flagged exposure before approving, or document an override exception.
+        </Alert>
+      )}
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
         {/* Left Column: Applicant & Financial Profile */}
@@ -302,6 +370,92 @@ export default function ApplicationDetailPage() {
         </div>
       </div>
 
+      {/* Credit Bureau & External Debt Intelligence Panel */}
+      {app.bvn && (
+        <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-semibold text-navy-900">Credit Bureau &amp; External Debt</h2>
+            <Button
+              type="button"
+              onClick={handleRunCreditCheck}
+              disabled={checkLoading || creditResult !== null}
+              loading={checkLoading}
+              className="px-3 py-1.5 text-xs"
+            >
+              {checkLoading ? 'Checking…' : creditResult ? 'Refetch' : 'Run Credit Bureau Check'}
+            </Button>
+          </div>
+          {checkError && <Alert tone="error">{checkError}</Alert>}
+          {app.credit_checked_at || creditResult ? (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+              <div>
+                <p className="text-xs text-muted">Credit Score</p>
+                <p className="font-bold text-navy-900">
+                  {creditResult?.creditScore ?? app.credit_score ?? '—'}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-muted">Risk Band</p>
+                <span
+                  className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold border ${riskBandColor(
+                    creditResult?.riskBand ?? app.credit_risk_band ?? '',
+                  )}`}
+                >
+                  {creditResult?.riskBand ?? app.credit_risk_band ?? '—'}
+                </span>
+              </div>
+              <div>
+                <p className="text-xs text-muted">Provider</p>
+                <p className="font-medium text-navy-900">
+                  {creditResult?.providerUsed ?? app.credit_provider ?? '—'}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-muted">External Active Loans</p>
+                <p className="font-semibold text-navy-900">
+                  {creditResult?.externalActiveLoans ?? app.external_active_loans ?? 0}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-muted">External Total Debt</p>
+                <p className="font-semibold text-navy-900">
+                  {formatNairaFromKobo(
+                    creditResult?.externalTotalDebtKobo ?? app.external_total_debt_kobo ?? 0,
+                  )}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-muted">External Overdue Debt</p>
+                <p className="font-semibold text-navy-900">
+                  {formatNairaFromKobo(
+                    creditResult?.externalOverdueDebtKobo ?? app.external_overdue_debt_kobo ?? 0,
+                  )}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-muted">Recent Inquiries (30d)</p>
+                <p className="font-semibold text-navy-900">
+                  {creditResult?.recentInquiries30d ?? '—'}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-muted">Underwriting Recommendation</p>
+                <p className="font-semibold text-navy-900 capitalize">
+                  {creditResult?.underwritingRecommendation ??
+                    app.underwriting_recommendation ??
+                    '—'}
+                </p>
+              </div>
+            </div>
+          ) : (
+            <p className="text-xs text-muted">
+              No credit bureau check has been run for this application. Run a check to view external
+              debt exposure and the underwriting recommendation.
+            </p>
+          )}
+        </section>
+      )}
+
       {/* CENTERED STATUS TRANSITION REASON MODAL WITH DROPDOWN */}
       {transitionTarget && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-navy-950/60 p-4 animate-fade-in">
@@ -382,4 +536,20 @@ export default function ApplicationDetailPage() {
       )}
     </div>
   )
+}
+
+/** Tailwind color classes for a credit risk band badge. */
+function riskBandColor(band: string): string {
+  switch (band) {
+    case 'low':
+      return 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+    case 'medium':
+      return 'bg-amber-100 text-amber-800 border border-amber-200'
+    case 'high':
+      return 'bg-orange-100 text-orange-800 border border-orange-200'
+    case 'critical':
+      return 'bg-red-100 text-red-800 border border-red-200'
+    default:
+      return 'bg-slate-100 text-slate-600 border border-slate-200'
+  }
 }

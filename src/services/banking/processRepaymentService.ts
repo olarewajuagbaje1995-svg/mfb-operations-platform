@@ -115,17 +115,40 @@ async function testModeFallback(
   if (repayErr) throw new Error(`Repayment record insert failed: ${repayErr.message}`)
 
   // 2. Waterfall the payment across unpaid instalments (oldest first).
-  //    PostgREST does not support SQL `as` aliases inside `.select(...)`, so
-  //    columns are read directly from each row (amount_due / amount_paid are
-  //    live repayment_schedule columns).
-  let instalments: { id: string; due: number; paid: number }[] = []
+  //    `amount_paid` is GENERATED ALWAYS (= principal_paid + interest_paid +
+  //    fee_paid), so it must never appear in an `.update(...)` payload. The
+  //    payment is instead waterfalled against principal_paid, interest_paid
+  //    and fee_paid (principal first, then interest, then fee). PostgREST
+  //    does not support SQL `as` aliases inside `.select(...)`, so columns
+  //    are read directly from each row.
+  let instalments: {
+    id: string
+    due: number
+    paid: number
+    principalDue: number
+    principalPaid: number
+    interestDue: number
+    interestPaid: number
+    feeDue: number
+    feePaid: number
+  }[] = []
   const { data: rows, error: schedErr } = await supabase
     .from('repayment_schedule')
-    .select('id, amount_due, amount_paid')
+    .select('id, instalment_no, amount_due, principal_due, interest_due, fee_due, principal_paid, interest_paid, fee_paid, status')
     .eq('loan_account_id', loanAccountId)
     .order('instalment_no', { ascending: true })
   if (schedErr) throw new Error(`Repayment schedule load failed: ${schedErr.message}`)
-  instalments = (rows ?? []).map((r: any) => ({ id: r.id, due: Number(r.amount_due ?? 0), paid: Number(r.amount_paid ?? 0) }))
+  instalments = (rows ?? []).map((r: any) => ({
+    id: r.id,
+    due: Number(r.amount_due ?? 0),
+    paid: Number(r.amount_paid ?? 0),
+    principalDue: Number(r.principal_due ?? 0),
+    principalPaid: Number(r.principal_paid ?? 0),
+    interestDue: Number(r.interest_due ?? 0),
+    interestPaid: Number(r.interest_paid ?? 0),
+    feeDue: Number(r.fee_due ?? 0),
+    feePaid: Number(r.fee_paid ?? 0),
+  }))
 
   let remaining = amountKobo
   for (const inst of instalments) {
@@ -134,9 +157,29 @@ async function testModeFallback(
     if (payable <= 0) continue
     const pay = Math.min(remaining, payable)
     const newPaid = inst.paid + pay
+
+    // Waterfall `pay` across the instalment's unpaid components (principal,
+    // then interest, then fee) so the GENERATED ALWAYS amount_paid stays
+    // consistent (= principal_paid + interest_paid + fee_paid).
+    const principalOutstanding = Math.max(0, inst.principalDue - inst.principalPaid)
+    const interestOutstanding = Math.max(0, inst.interestDue - inst.interestPaid)
+    const feeOutstanding = Math.max(0, inst.feeDue - inst.feePaid)
+
+    let payLeft = pay
+    const principalPay = Math.min(payLeft, principalOutstanding)
+    payLeft -= principalPay
+    const interestPay = Math.min(payLeft, interestOutstanding)
+    payLeft -= interestPay
+    const feePay = payLeft // remainder; guaranteed <= feeOutstanding since pay <= payable
+
     const { error: updErr } = await supabase
       .from('repayment_schedule')
-      .update({ amount_paid: newPaid, status: newPaid >= inst.due ? 'paid' : 'partially_paid' })
+      .update({
+        principal_paid: inst.principalPaid + principalPay,
+        interest_paid: inst.interestPaid + interestPay,
+        fee_paid: inst.feePaid + feePay,
+        status: newPaid >= inst.due ? 'paid' : 'partially_paid',
+      })
       .eq('id', inst.id)
     if (updErr) throw new Error(`Instalment update failed: ${updErr.message}`)
     remaining -= pay

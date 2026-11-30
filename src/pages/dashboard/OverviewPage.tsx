@@ -2,11 +2,12 @@ import { useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
 import { useAuth } from '@/features/auth/useAuth'
 import { getDashboardMetrics } from '@/services/staffApi'
+import { supabase } from '@/lib/supabase'
 import { Spinner, Alert } from '@/components/feedback'
 import { formatNaira, formatDate } from '@/utils/format'
 import { StatusBadge } from '@/components/StatusBadge'
 import SectionGuide from '@/components/SectionGuide'
-import { CheckCircle2, Clock, AlertCircle, FileText, ArrowRight, TrendingUp, ShieldCheck, Activity } from 'lucide-react'
+import { CheckCircle2, Clock, AlertCircle, FileText, ArrowRight, TrendingUp, ShieldCheck, Activity, CreditCard } from 'lucide-react'
 import type { ApplicationStatus } from '@/types/status'
 
 export default function OverviewPage() {
@@ -14,6 +15,8 @@ export default function OverviewPage() {
   const [metrics, setMetrics] = useState<any>(null)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const [creditChecks, setCreditChecks] = useState<any[]>([])
+  const [creditLoading, setCreditLoading] = useState(false)
 
   useEffect(() => {
     async function load() {
@@ -28,6 +31,28 @@ export default function OverviewPage() {
       }
     }
     load()
+  }, [activeOrg])
+
+  useEffect(() => {
+    async function loadCredit() {
+      if (!activeOrg) return
+      setCreditLoading(true)
+      try {
+        const { data, error } = await supabase
+          .from('credit_bureau_checks')
+          .select('*')
+          .eq('org_id', activeOrg.orgId)
+          .order('created_at', { ascending: false })
+          .limit(50)
+        if (error) throw error
+        setCreditChecks(data || [])
+      } catch {
+        setCreditChecks([])
+      } finally {
+        setCreditLoading(false)
+      }
+    }
+    loadCredit()
   }, [activeOrg])
 
   if (loading) return <Spinner label="Loading operational command center..." />
@@ -129,6 +154,44 @@ export default function OverviewPage() {
           </div>
         </div>
       </div>
+
+      {/* Credit Bureau Exposure */}
+      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm space-y-4">
+        <div className="flex items-center justify-between">
+          <h2 className="text-base font-bold text-navy-900 flex items-center gap-2">
+            <CreditCard className="h-5 w-5 text-emerald-600" /> Credit Bureau Exposure
+          </h2>
+          <p className="text-xs text-muted">{creditLoading ? 'Loading…' : `${creditChecks.length} checks run this organisation`}</p>
+        </div>
+        <div className="grid grid-cols-1 gap-6 sm:grid-cols-3 text-sm">
+          <div className="rounded-xl bg-slate-50 p-4 border border-slate-100">
+            <p className="text-xs text-muted uppercase tracking-wider text-slate-500">Total Checks</p>
+            <p className="text-2xl font-black text-navy-900">{creditChecks.length}</p>
+          </div>
+          <div className="rounded-xl bg-slate-50 p-4 border border-slate-100">
+            <p className="text-xs text-muted uppercase tracking-wider text-slate-500">High / Critical Risk</p>
+            <p className="text-2xl font-black text-navy-900">
+              {creditChecks.filter((c) => c.risk_band === 'high' || c.risk_band === 'critical').length}
+            </p>
+          </div>
+          <div className="rounded-xl bg-slate-50 p-4 border border-slate-100">
+            <p className="text-xs text-muted uppercase tracking-wider text-slate-500">Average Credit Score</p>
+            <p className="text-2xl font-black text-navy-900">
+              {creditChecks.length
+                ? Math.round(
+                    creditChecks.reduce((sum, c) => sum + Number(c.credit_score ?? 0), 0) /
+                      creditChecks.length,
+                  )
+                : '—'}
+            </p>
+          </div>
+        </div>
+        <p className="text-xs text-muted leading-relaxed">
+          External debt intelligence pulled from bureau providers (Mono, Prembly, Dojah,
+          FirstCentral/CRC) with automatic failover. BVN is hashed before storage; only the last 4
+          digits are retained. Results are cached for 30 days per BVN.
+        </p>
+      </section>
 
       {/* Secondary Analytics Section */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">

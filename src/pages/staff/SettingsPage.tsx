@@ -310,6 +310,54 @@ export default function SettingsPage() {
         </div>
       </section>
 
+      {/* SECTION C: CREDIT BUREAU PROVIDER SETTINGS */}
+      <section className="rounded-xl border border-slate-200 bg-white shadow-sm">
+        <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+          <div>
+            <h2 className="text-lg font-semibold text-navy-900">Credit Bureau Provider Settings</h2>
+            <p className="text-xs text-muted">
+              Multi-provider external debt intelligence (Mono, Prembly, Dojah, FirstCentral/CRC)
+              with automatic failover. Provider secret keys live only in Edge Function secrets.
+            </p>
+          </div>
+          <span
+            className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold border ${
+              (import.meta.env.VITE_CREDIT_MODE ?? 'test') === 'live'
+                ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                : 'bg-slate-100 text-slate-600 border-slate-200'
+            }`}
+          >
+            Mode: {(import.meta.env.VITE_CREDIT_MODE ?? 'test').toUpperCase()}
+          </span>
+        </div>
+        <div className="p-6">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            {['mono', 'prembly', 'dojah', 'firstcentral_crc'].map((provider) => (
+              <div
+                key={provider}
+                className="rounded-lg border border-slate-200 bg-white p-4 flex items-center justify-between"
+              >
+                <div>
+                  <p className="text-xs font-semibold text-navy-900 uppercase tracking-wider">
+                    {provider.replace('_', '/')}
+                  </p>
+                  <p className="text-[10px] text-muted">
+                    Secret key configured in Edge Function settings
+                  </p>
+                </div>
+                <span className="text-[10px] font-mono text-muted">not set in frontend</span>
+              </div>
+            ))}
+          </div>
+          <p className="mt-4 text-xs text-muted leading-relaxed">
+            In test mode (default), checks run deterministically from the BVN (no network, no
+            secrets) and persist to Supabase. Set <code className="font-mono text-xs">VITE_CREDIT_MODE=live</code>
+            and configure provider secrets as Edge Function secrets to route to live bureau
+            providers with automatic failover.
+          </p>
+        </div>
+      </section>
+
       {/* CREATE LOAN TYPE MODAL */}
       <Modal open={isTypeModalOpen} title="Create Loan Product Type" onClose={() => setIsTypeModalOpen(false)}>
         <form onSubmit={handleCreateLoanType} className="space-y-4 pt-2">

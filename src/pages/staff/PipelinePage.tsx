@@ -133,10 +133,31 @@ export default function PipelinePage() {
       header: 'Status', 
       render: (r) => <StatusBadge status={r.status as ApplicationStatus} /> 
     },
-    { 
-      key: 'submitted_at', 
-      header: 'Submitted', 
-      render: (r) => <span className="text-xs text-muted">{formatDate(r.submitted_at)}</span> 
+    {
+      key: 'submitted_at',
+      header: 'Submitted',
+      render: (r) => <span className="text-xs text-muted">{formatDate(r.submitted_at)}</span>
+    },
+    {
+      key: 'credit_score',
+      header: 'Credit Score',
+      render: (r) => {
+        const band = r.credit_risk_band || '—'
+        const score = r.credit_score ?? '—'
+        return (
+          <div className="flex items-center gap-2 text-xs">
+            {score === '—' ? (
+              <span className="text-muted">—</span>
+            ) : (
+              <span
+                className={`inline-flex items-center rounded-full px-2 py-0.5 font-bold border ${band === 'low' ? 'bg-emerald-100 text-emerald-800 border-emerald-200' : band === 'medium' ? 'bg-amber-100 text-amber-800 border-amber-200' : band === 'high' ? 'bg-orange-100 text-orange-800 border-orange-200' : 'bg-red-100 text-red-800 border-red-200'}`}
+              >
+                {score} · {band.charAt(0).toUpperCase() + band.slice(1)}
+              </span>
+            )}
+          </div>
+        )
+      }
     },
   ]
 
