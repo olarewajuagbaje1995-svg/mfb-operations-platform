@@ -162,33 +162,42 @@ async function testModeFallback(
     const payable = Math.max(0, inst.due - inst.paid)
     if (payable <= 0) continue
     const pay = Math.min(remaining, payable)
-    const newPaid = inst.paid + pay
 
     // Waterfall `pay` across the instalment's unpaid components (principal,
     // then interest, then fee) so the GENERATED ALWAYS amount_paid stays
-    // consistent (= principal_paid + interest_paid + fee_paid).
+    // consistent (= principal_paid + interest_paid + fee_paid). Each component
+    // is clamped so its persisted value can never exceed *_due or drop below 0,
+    // keeping repayment_schedule rows valid under repayment_schedule_check.
     const principalOutstanding = Math.max(0, inst.principalDue - inst.principalPaid)
     const interestOutstanding = Math.max(0, inst.interestDue - inst.interestPaid)
     const feeOutstanding = Math.max(0, inst.feeDue - inst.feePaid)
 
-    let payLeft = pay
-    const principalPay = Math.min(payLeft, principalOutstanding)
-    payLeft -= principalPay
-    const interestPay = Math.min(payLeft, interestOutstanding)
-    payLeft -= interestPay
-    const feePay = payLeft // remainder; guaranteed <= feeOutstanding since pay <= payable
+    const addPrincipal = Math.min(pay, principalOutstanding)
+    const addInterest = Math.min(pay - addPrincipal, interestOutstanding)
+    const addFee = pay - addPrincipal - addInterest // remainder; <= feeOutstanding since pay <= payable
+
+    const nextPrincipalPaid = Math.min(inst.principalDue, Math.max(0, inst.principalPaid + addPrincipal))
+    const nextInterestPaid = Math.min(inst.interestDue, Math.max(0, inst.interestPaid + addInterest))
+    const nextFeePaid = Math.min(inst.feeDue, Math.max(0, inst.feePaid + addFee))
+
+    // Deduct `remaining` by exactly the deltas actually applied to the row, so
+    // funds are never pushed past a component's *_due column.
+    const applied =
+      (nextPrincipalPaid - inst.principalPaid) +
+      (nextInterestPaid - inst.interestPaid) +
+      (nextFeePaid - inst.feePaid)
 
     const { error: updErr } = await supabase
       .from('repayment_schedule')
       .update({
-        principal_paid: Math.round(inst.principalPaid + principalPay),
-        interest_paid: Math.round(inst.interestPaid + interestPay),
-        fee_paid: Math.round(inst.feePaid + feePay),
-        status: newPaid >= inst.due ? 'paid' : 'partially_paid',
+        principal_paid: Math.round(nextPrincipalPaid),
+        interest_paid: Math.round(nextInterestPaid),
+        fee_paid: Math.round(nextFeePaid),
+        status: inst.paid + applied >= inst.due ? 'paid' : 'partially_paid',
       })
       .eq('id', inst.id)
     if (updErr) throw new Error(`Instalment update failed: ${updErr.message}`)
-    remaining -= pay
+    remaining -= applied
   }
 
   // 3. Update loan account totals (borrower-facing balance).
