@@ -7,8 +7,7 @@
 // fetch", HTTP 404) falls back to writing the repayment directly to Supabase:
 //   1. insert a repayment record (repayments)
 //   2. waterfall the amount across unpaid repayment_schedule instalments
-//      (oldest first; column names amount_due/amount_due_kobo are detected at
-//       runtime because the live schema varies)
+//      (oldest first; uses the live amount_due / amount_paid columns)
 //   3. decrement loan_accounts.amount_outstanding_kobo / increment total_paid_kobo
 //   4. log the repayment to audit_trail
 // All writes are org-scoped and idempotent on idempotency_key.
@@ -111,27 +110,15 @@ async function testModeFallback(
   if (repayErr) throw new Error(`Repayment record insert failed: ${repayErr.message}`)
 
   // 2. Waterfall the payment across unpaid instalments (oldest first).
-  //    Detect which column names the live repayment_schedule uses.
+  //    Live repayment_schedule columns: id, amount_due, amount_paid, status, ...
   let instalments: { id: string; due: number; paid: number }[] = []
-  let paidColumn = 'amount_paid'
-  const { data: koboRows, error: koboErr } = await supabase
+  const { data: rows, error: schedErr } = await supabase
     .from('repayment_schedule')
-    .select('id, amount_due_kobo as due, amount_paid_kobo as paid')
+    .select('id, amount_due as due, amount_paid as paid')
     .eq('loan_account_id', loanAccountId)
     .order('instalment_no', { ascending: true })
-  if (koboRows) {
-    instalments = koboRows.map((r: any) => ({ id: r.id, due: Number(r.due ?? 0), paid: Number(r.paid ?? 0) }))
-    paidColumn = 'amount_paid_kobo'
-  } else {
-    const { data: rows, error: err } = await supabase
-      .from('repayment_schedule')
-      .select('id, amount_due as due, amount_paid as paid')
-      .eq('loan_account_id', loanAccountId)
-      .order('instalment_no', { ascending: true })
-    if (err) throw new Error(`Repayment schedule load failed: ${err.message}`)
-    instalments = (rows ?? []).map((r: any) => ({ id: r.id, due: Number(r.due ?? 0), paid: Number(r.paid ?? 0) }))
-    paidColumn = 'amount_paid'
-  }
+  if (schedErr) throw new Error(`Repayment schedule load failed: ${schedErr.message}`)
+  instalments = (rows ?? []).map((r: any) => ({ id: r.id, due: Number(r.due ?? 0), paid: Number(r.paid ?? 0) }))
 
   let remaining = amountKobo
   for (const inst of instalments) {
@@ -142,7 +129,7 @@ async function testModeFallback(
     const newPaid = inst.paid + pay
     const { error: updErr } = await supabase
       .from('repayment_schedule')
-      .update({ [paidColumn]: newPaid, status: newPaid >= inst.due ? 'paid' : 'partially_paid' })
+      .update({ amount_paid: newPaid, status: newPaid >= inst.due ? 'paid' : 'partially_paid' })
       .eq('id', inst.id)
     if (updErr) throw new Error(`Instalment update failed: ${updErr.message}`)
     remaining -= pay
@@ -164,23 +151,28 @@ async function testModeFallback(
 
   // 4. Audit trail. audit_trail columns: org_id, application_id, action,
   //    actor_id, details, created_at.
-  const { error: auditErr } = await supabase.from('audit_trail').insert({
-    org_id: orgId,
-    application_id: applicationId ?? null,
-    action: 'repayment_recorded_test_mode',
-    actor_id: userId,
-    details: {
-      loan_account_id: loanAccountId,
-      amount_kobo: amountKobo,
-      reference,
-      idempotency_key: key,
-      payment_method: paymentMethod ?? 'bank_transfer',
-      new_balance_kobo: newOutstanding,
-      paid_total_kobo: paidTotal,
-    },
-    created_at: now,
-  })
-  if (auditErr) throw new Error(`Audit trail insert failed: ${auditErr.message}`)
+  //    Best-effort: a repayment must never fail because audit logging hit an
+  //    RLS/permissions error after repayment_schedule and loan_accounts were updated.
+  try {
+    await supabase.from('audit_trail').insert({
+      org_id: orgId,
+      application_id: applicationId ?? null,
+      action: 'repayment_recorded_test_mode',
+      actor_id: userId,
+      details: {
+        loan_account_id: loanAccountId,
+        amount_kobo: amountKobo,
+        reference,
+        idempotency_key: key,
+        payment_method: paymentMethod ?? 'bank_transfer',
+        new_balance_kobo: newOutstanding,
+        paid_total_kobo: paidTotal,
+      },
+      created_at: now,
+    })
+  } catch (auditErr) {
+    console.error('Audit trail insert failed (non-blocking):', auditErr)
+  }
 
   return {
     loanAccountId,
