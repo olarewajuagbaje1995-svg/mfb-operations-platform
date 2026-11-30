@@ -11,3 +11,5 @@ dist-ssr
 *.log
 *.tsbuildinfo
 tsc-*-out.txt
+.vercel
+.env*

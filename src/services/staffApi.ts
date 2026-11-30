@@ -36,7 +36,9 @@ export async function getPipeline(orgId: string) {
         .select(`
           id, reference, status, full_name, requested_amount, submitted_at,
           loan_products (name),
-          assigned_officer_id
+          assigned_officer_id,
+          payout_bank_code, payout_account_number, payout_account_name,
+          payout_account_verified, payout_verified_at, bvn
         `)
         .eq('org_id', orgId)
         .order('submitted_at', { ascending: false }),
@@ -46,7 +48,9 @@ export async function getPipeline(orgId: string) {
         .select(`
           id, reference, status, full_name, requested_amount, submitted_at,
           loan_products (name),
-          assigned_officer_id
+          assigned_officer_id,
+          payout_bank_code, payout_account_number, payout_account_name,
+          payout_account_verified, payout_verified_at, bvn
         `)
         .eq('org_id', orgId)
   )

@@ -26,6 +26,7 @@ import { calculateLoan } from '@/utils/loanCalculator'
 import { bankDirectory, findBankByCode, isValidBankCode } from '@/services/banking/bankDirectory'
 import { useAuth } from '@/features/auth/useAuth'
 import { isStaffRole } from '@/services/security/rbac'
+import { verifyBankAndBvn } from '@/services/banking/verifyBankAndBvnService'
 
 const APPLY_HERO_SLIDES = [
   {
@@ -86,6 +87,19 @@ export default function ApplyPage() {
   const [payoutBankCode, setPayoutBankCode] = useState('')
   const [payoutAccountNumber, setPayoutAccountNumber] = useState('')
   const [bvn, setBvn] = useState('')
+
+  // Payout bank + BVN verification state (Module 1).
+  const [verifying, setVerifying] = useState(false)
+  const [verificationResult, setVerificationResult] = useState<{
+    accountName: string
+    bankCode: string
+    bvnMatch: boolean | null
+    bvnMasked: string | null
+    provider: string
+    verificationReference: string | null
+    status: string
+  } | null>(null)
+  const [verificationError, setVerificationError] = useState<string | null>(null)
 
   // Auth context — used to prevent staff session pollution on public applications.
   const auth = useAuth()
@@ -215,6 +229,52 @@ export default function ApplyPage() {
     }
   }
 
+  // Verify payout bank account + BVN match via the verify-bank-and-bvn Edge Function.
+  async function handleVerifyBankAndBvn() {
+    setError(null)
+    setVerificationError(null)
+
+    if (!payoutBankCode || !isValidBankCode(payoutBankCode)) {
+      setVerificationError('Please select a valid payout bank.')
+      return
+    }
+    if (!/^\d{10}$/.test(payoutAccountNumber)) {
+      setVerificationError('Payout account number must be exactly 10 digits.')
+      return
+    }
+    if (bvn && !/^\d{11}$/.test(bvn)) {
+      setVerificationError('BVN must be exactly 11 digits.')
+      return
+    }
+
+    setVerifying(true)
+    try {
+      const result = await verifyBankAndBvn({
+        accountNumber: payoutAccountNumber,
+        bankCode: payoutBankCode,
+        bvn: bvn || undefined,
+        borrowerName: fullName || undefined,
+      })
+
+      setVerificationResult({
+        accountName: result.accountName,
+        bankCode: result.bankCode,
+        bvnMatch: result.bvnMatch,
+        bvnMasked: result.bvnMasked,
+        provider: result.provider,
+        verificationReference: result.verificationReference,
+        status: result.status,
+      })
+
+      setError(null)
+    } catch (err: any) {
+      setVerificationError(err.message || 'Verification failed. Please try again.')
+      setVerificationResult(null)
+    } finally {
+      setVerifying(false)
+    }
+  }
+
   async function handleFinalSubmit() {
     if (!org) return
     setError(null)
@@ -250,8 +310,12 @@ export default function ApplyPage() {
         payout_bank_code: payoutBankCode || undefined,
         payout_account_number: payoutAccountNumber || undefined,
         bvn: bvn || undefined,
-        payout_account_name: '', // resolved server-side at verification
-        payout_account_verified: false,
+        payout_account_name: verificationResult?.accountName || '',
+        payout_account_verified: verificationResult?.status === 'verified' || false,
+        payout_verified_at:
+          verificationResult?.status === 'verified'
+            ? new Date().toISOString()
+            : undefined,
         // Public applications must not be tied to a staff member's auth.uid().
         // Staff session pollution is prevented by setting applicant_user_id = null
         // when the active user holds a staff role. The customer's own account links
@@ -718,6 +782,95 @@ export default function ApplyPage() {
                       onChange={(e) => setBvn(e.target.value)}
                       hint="Optional 11-digit Bank Verification Number."
                     />
+                  </div>
+
+                  {/* Payout Bank & BVN Verification (Module 1) */}
+                  <div className="rounded-2xl border border-[#DCE5F1] bg-[#F1F6FE]/60 p-5">
+                    <div className="flex items-center gap-2 mb-3">
+                      <ShieldCheck className="h-5 w-5 text-[#0B2F5B]" />
+                      <span className="text-xs font-extrabold uppercase tracking-wide text-[#061E45]">
+                        Bank &amp; BVN Verification
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#475467] mb-4">
+                      Verify that the payout account name matches your full legal name
+                      and (if provided) that your BVN matches the account before
+                      submission. Verified accounts are prioritized for disbursement.
+                    </p>
+                    <Button
+                      type="button"
+                      onClick={handleVerifyBankAndBvn}
+                      disabled={verifying || isStaff}
+                      loading={verifying}
+                      className="w-full sm:w-auto rounded-xl bg-[#0B2F5B] px-5 py-2.5 text-sm font-extrabold text-white hover:bg-[#083a6e] disabled:bg-[#DCE5F1] disabled:text-[#667085]"
+                    >
+                      {isStaff ? 'Staff skip: verify in pipeline' : 'Verify Bank &amp; BVN'}
+                    </Button>
+
+                    {verificationError && (
+                      <div className="mt-3 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] px-3 py-2 text-xs text-[#991B1B]">
+                        {verificationError}
+                      </div>
+                    )}
+
+                    {verificationResult && (
+                      <div className="mt-3 rounded-lg border border-[#22C55E]/30 bg-[#F0FDF4]/60 px-3 py-2">
+                        <div className="flex items-center gap-2 mb-2">
+                          <span className="w-2 h-2 rounded-full bg-[#22C55E]" />
+                          <span className="text-xs font-extrabold text-[#166534]">
+                            Verification {verificationResult.status}
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 text-xs">
+                          <div>
+                            <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">
+                              Account Name
+                            </span>
+                            <p className="mt-0.5 font-medium text-[#061E45]">
+                              {verificationResult.accountName}
+                            </p>
+                          </div>
+                          <div>
+                            <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">
+                              Provider
+                            </span>
+                            <p className="mt-0.5 font-medium text-[#061E45]">
+                              {verificationResult.provider}
+                            </p>
+                          </div>
+                          {verificationResult.bvnMatch !== null && (
+                            <div>
+                              <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">
+                                BVN Match
+                              </span>
+                              <p className={`mt-0.5 font-medium ${
+                                verificationResult.bvnMatch ? 'text-[#166534]' : 'text-[#991B1B]'
+                              }`}>
+                                {verificationResult.bvnMatch ? 'Matched' : 'No match'}
+                              </p>
+                            </div>
+                          )}
+                          {verificationResult.bvnMasked && (
+                            <div>
+                              <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">
+                                BVN (masked)
+                              </span>
+                              <p className="mt-0.5 font-mono text-xs text-[#475467]">
+                                {verificationResult.bvnMasked}
+                              </p>
+                            </div>
+                          )}
+                          <div>
+                            <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">
+                              Reference
+                            </span>
+                            <p className="mt-0.5 font-mono text-xs text-[#475467]">
+                              {verificationResult.verificationReference}
+                            </p>
+                          </div>
+                        </div>
+                      </div>
+                    )}
                   </div>
                 </div>
               )}

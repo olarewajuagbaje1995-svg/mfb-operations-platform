@@ -2,11 +2,15 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { useAuth } from '@/features/auth/useAuth'
 import { getPipeline } from '@/services/staffApi'
+import { verifyBankAndBvn } from '@/services/banking/verifyBankAndBvnService'
+import { supabase } from '@/lib/supabase'
 import { Alert } from '@/components/feedback'
 import { DataTable, type Column } from '@/components/DataTable'
 import { StatusBadge } from '@/components/StatusBadge'
+import { Button } from '@/components/Button'
 import { formatNaira, formatDate } from '@/utils/format'
 import type { ApplicationStatus } from '@/types/status'
+import { isValidBankCode } from '@/services/banking/bankDirectory'
 
 export default function PipelinePage() {
   const { activeOrg } = useAuth()
@@ -16,6 +20,15 @@ export default function PipelinePage() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [statusFilter, setStatusFilter] = useState<string>('ALL')
+  const [reVerifying, setReVerifying] = useState<string | null>(null)
+  const [reVerifyResult, setReVerifyResult] = useState<{
+    applicationId: string
+    accountName: string
+    bvnMatch: boolean | null
+    bvnMasked: string | null
+    provider: string
+    status: string
+  } | null>(null)
 
   useEffect(() => {
     loadPipeline()
@@ -31,6 +44,59 @@ export default function PipelinePage() {
       setError(err.message || 'Failed to load pipeline applications.')
     } finally {
       setLoading(false)
+    }
+  }
+
+  // Re-verify payout bank + BVN for a staff-selected application (Module 1).
+  async function handleReVerify(app: any) {
+    if (!app.payout_bank_code || !isValidBankCode(app.payout_bank_code)) {
+      alert('Invalid payout bank code on this application.')
+      return
+    }
+    if (!/^\d{10}$/.test(app.payout_account_number ?? '')) {
+      alert('Invalid payout account number on this application.')
+      return
+    }
+
+    setReVerifying(app.id)
+    setReVerifyResult(null)
+    try {
+      const result = await verifyBankAndBvn({
+        accountNumber: app.payout_account_number,
+        bankCode: app.payout_bank_code,
+        bvn: app.bvn ?? undefined,
+        borrowerName: app.full_name ?? undefined,
+      })
+
+      // Persist the verification outcome on the application row.
+      const { error: updateError } = await supabase
+        .from('loan_applications')
+        .update({
+          payout_account_name: result.accountName,
+          payout_account_verified: result.status === 'verified',
+          payout_verified_at: result.status === 'verified'
+            ? new Date().toISOString()
+            : null,
+        })
+        .eq('id', app.id)
+        .eq('org_id', activeOrg?.orgId ?? '')
+
+      if (updateError) throw updateError
+
+      setReVerifyResult({
+        applicationId: app.id,
+        accountName: result.accountName,
+        bvnMatch: result.bvnMatch,
+        bvnMasked: result.bvnMasked,
+        provider: result.provider,
+        status: result.status,
+      })
+
+      await loadPipeline()
+    } catch (err: any) {
+      alert(err.message || 'Re-verification failed.')
+    } finally {
+      setReVerifying(null)
     }
   }
 
@@ -103,6 +169,94 @@ export default function PipelinePage() {
           </select>
         </div>
       </div>
+
+      {/* =========================================
+          Payout Bank & BVN Verification Card (Module 1)
+      ========================================= */}
+      <section className="rounded-xl border border-[#DCE5F1] bg-[#F1F6FE]/60 p-6">
+        <div className="flex items-center justify-between mb-4">
+          <div>
+            <h2 className="font-heading text-lg font-extrabold text-[#061E45]">
+              Payout Bank &amp; BVN Verification
+            </h2>
+            <p className="text-xs text-[#475467]">
+              Staff can re-verify the payout account name and BVN match for any
+              application before disbursement. BVN is masked (NDPR compliant).
+            </p>
+          </div>
+        </div>
+
+        <div className="space-y-3">
+          {applications
+            .filter((a) => a.payout_account_number && a.payout_bank_code)
+            .map((app) => {
+              const alreadyVerified = app.payout_account_verified
+              const isVerifyingThis = reVerifying === app.id
+              const resultForApp = reVerifyResult?.applicationId === app.id ? reVerifyResult : null
+
+              return (
+                <div
+                  key={app.id}
+                  className="rounded-lg border bg-white p-4 flex items-center justify-between gap-3"
+                >
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center gap-2 mb-1">
+                      <span className="font-mono text-xs font-bold text-navy-900">
+                        {app.reference}
+                      </span>
+                      {alreadyVerified ? (
+                        <span className="text-[10px] font-bold text-[#166534] bg-[#F0FDF4]/60 px-2 py-0.5 rounded">
+                          Verified
+                        </span>
+                      ) : (
+                        <span className="text-[10px] font-bold text-[#92400E] bg-[#FFFBEB]/60 px-2 py-0.5 rounded">
+                          Unverified
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-sm text-[#475467]">
+                      {app.full_name} • {app.payout_bank_code} •{' '}
+                      <span className="font-mono text-xs">{app.payout_account_number}</span>
+                    </div>
+                    {app.bvn && (
+                      <div className="text-xs text-[#475467] mt-1">
+                        BVN: <span className="font-mono">{'***' + (app.bvn ?? '').slice(-4)}</span>
+                      </div>
+                    )}
+                    {app.payout_account_name && (
+                      <div className="text-xs text-[#475467] mt-1">
+                        Account name on file: {app.payout_account_name}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {resultForApp && (
+                      <div className="text-xs font-semibold">
+                        {resultForApp.bvnMatch !== null
+                          ? resultForApp.bvnMatch
+                            ? 'BVN matched'
+                            : 'BVN no match'
+                          : 'BVN not checked'}
+                        • {resultForApp.provider}
+                      </div>
+                    )}
+                    <Button
+                      type="button"
+                      onClick={() => handleReVerify(app)}
+                      disabled={isVerifyingThis || alreadyVerified}
+                      loading={isVerifyingThis}
+                      variant={alreadyVerified ? 'secondary' : undefined}
+                      className="px-3 py-1.5 text-xs"
+                    >
+                      {alreadyVerified ? 'Verified' : 'Re-verify Bank &amp; BVN'}
+                    </Button>
+                  </div>
+                </div>
+              )
+            })}
+        </div>
+      </section>
 
       {error && <Alert tone="error">{error}</Alert>}
 

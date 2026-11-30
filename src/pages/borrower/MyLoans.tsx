@@ -1,10 +1,12 @@
 // src/pages/borrower/MyLoans.tsx
-// Phase 9 — Borrower: view own loan accounts and loan applications.
+// Phase 9 / Module 3 — Borrower: view own loan accounts and loan applications,
+// with a complete borrower & loan details card, a temporary repayment virtual
+// account card, and a "Pay Now" button/modal that calls process-repayment.
 //
 // RLS (0008/0010) guarantees the borrower can only read rows where
 // customer_id = auth.uid() or applicant_user_id = auth.uid(). No other
 // borrower's data is ever returned.
-//
+
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '@/lib/supabase'
@@ -15,6 +17,7 @@ import { Spinner, Alert, EmptyState } from '@/components/feedback'
 import { StatusBadge } from '@/components/StatusBadge'
 import { formatNaira, formatDate } from '@/utils/format'
 import type { ApplicationStatus } from '@/types/status'
+import { processRepayment } from '@/services/banking/processRepaymentService'
 
 type LoanRow = {
   id: string
@@ -35,76 +38,149 @@ export default function MyLoans() {
   const navigate = useNavigate()
   const auth = useAuth()
 
-  useEffect(() => {
-    let cancelled = false
-    async function load() {
-      try {
-        setLoading(true)
-        setError(null)
+  // Borrower / loan details card state (Module 3).
+  const [customer, setCustomer] = useState<{
+    id: string
+    email: string
+    customer_number: string | null
+    kyc_status: string | null
+    payout_account_number: string | null
+    payout_bank_code: string | null
+    payout_account_name: string | null
+    payout_account_verified: boolean | null
+    full_name: string | null
+  } | null>(null)
+  const [activeLoan, setActiveLoan] = useState<{
+    id: string
+    loan_ref: string
+    status: string
+    product_id: string | null
+    amount_outstanding_kobo: number | null
+    total_paid_kobo: number | null
+    disbursed_at: string | null
+    created_at: string | null
+  } | null>(null)
 
-        const userId = auth.user?.id
-        if (!userId) {
-          setError('You must be signed in to view your loans and applications.')
-          setLoading(false)
-          return
-        }
+  // Pay Now modal state (Module 3).
+  const [payNowOpen, setPayNowOpen] = useState(false)
+  const [payNowAmount, setPayNowAmount] = useState('')
+  const [payNowProcessing, setPayNowProcessing] = useState(false)
+  const [payNowError, setPayNowError] = useState<string | null>(null)
+  const [payNowSuccess, setPayNowSuccess] = useState<{ message: string; newBalanceKobo: number } | null>(null)
 
-        // 1. Loan accounts where customer_id = user.id (RLS-enforced via
-        //    borrower_own_loan_accounts). No org filter, no status filter — a
-        //    customer with no loan_accounts row simply gets no account rows.
-        // 2. Loan applications where customer_id = user.id OR
-        //    applicant_user_id = user.id (RLS-enforced via
-        //    borrower_own_loan_applications). This keeps rows with
-        //    status = 'active_loan' and rows that have no loan_accounts row yet.
-        const [accountsRes, applicationsRes] = await Promise.all([
-          supabase.from('loan_accounts').select('*').eq('customer_id', userId),
-          supabase
-            .from('loan_applications')
-            .select('*')
-            .or(`customer_id.eq.${userId},applicant_user_id.eq.${userId}`),
-        ])
+  async function reload() {
+    try {
+      setLoading(true)
+      setError(null)
 
-        if (accountsRes.error) throw accountsRes.error
-        if (applicationsRes.error) throw applicationsRes.error
-
-        const accounts = accountsRes.data ?? []
-        const applications = applicationsRes.data ?? []
-
-        const rows: LoanRow[] = [
-          ...accounts.map((a) => ({
-            id: a.id,
-            source: 'loan_account' as const,
-            reference: a.loan_ref ?? a.id,
-            status: a.status,
-            product_id: a.product_id ?? null,
-            amount: a.amount_outstanding_kobo ?? null,
-            amount_label: 'Outstanding Balance',
-            paid: a.total_paid_kobo ?? null,
-            created_at: a.created_at ?? null,
-          })),
-          ...applications.map((app) => ({
-            id: app.id,
-            source: 'loan_application' as const,
-            reference: app.reference ?? app.id,
-            status: app.status,
-            product_id: app.product_id ?? null,
-            amount: Number(app.requested_amount) || null,
-            amount_label: 'Requested Amount',
-            paid: null,
-            created_at: app.created_at ?? null,
-          })),
-        ]
-
-        if (!cancelled) setLoans(rows)
-      } catch (err: any) {
-        if (!cancelled) setError(err.message || 'Failed to load your loans and applications.')
-      } finally {
-        if (!cancelled) setLoading(false)
+      const userId = auth.user?.id
+      if (!userId) {
+        setError('You must be signed in to view your loans and applications.')
+        setLoading(false)
+        return
       }
+
+      const [accountsRes, applicationsRes, customerRes] = await Promise.all([
+        supabase.from('loan_accounts').select('*').eq('customer_id', userId),
+        supabase
+          .from('loan_applications')
+          .select('*')
+          .or(`customer_id.eq.${userId},applicant_user_id.eq.${userId}`),
+        supabase.from('customers').select('*').eq('id', userId).maybeSingle(),
+      ])
+
+      if (accountsRes.error) throw accountsRes.error
+      if (applicationsRes.error) throw applicationsRes.error
+      if (customerRes.error) throw customerRes.error
+
+      const accounts = accountsRes.data ?? []
+      const applications = applicationsRes.data ?? []
+
+      const rows: LoanRow[] = [
+        ...accounts.map((a) => ({
+          id: a.id,
+          source: 'loan_account' as const,
+          reference: a.loan_ref ?? a.id,
+          status: a.status,
+          product_id: a.product_id ?? null,
+          amount: a.amount_outstanding_kobo ?? null,
+          amount_label: 'Outstanding Balance',
+          paid: a.total_paid_kobo ?? null,
+          created_at: a.created_at ?? null,
+        })),
+        ...applications.map((app) => ({
+          id: app.id,
+          source: 'loan_application' as const,
+          reference: app.reference ?? app.id,
+          status: app.status,
+          product_id: app.product_id ?? null,
+          amount: Number(app.requested_amount) || null,
+          amount_label: 'Requested Amount',
+          paid: null,
+          created_at: app.created_at ?? null,
+        })),
+      ]
+
+      const active = accounts
+        .filter((a) => a.status !== 'closed' && a.status !== 'failed')
+        .sort((a, b) => new Date(b.created_at ?? 0).getTime() - new Date(a.created_at ?? 0).getTime())[0]
+
+      setLoans(rows)
+      setCustomer(customerRes.data ?? null)
+      setActiveLoan(active ?? null)
+    } catch (err: any) {
+      setError(err.message || 'Failed to load your loans and applications.')
+    } finally {
+      setLoading(false)
     }
-    load()
-    return () => { cancelled = true }
+  }
+
+  useEffect(() => {
+    reload()
   }, [auth.user?.id])
+
+  // Temporary repayment virtual account (deterministic virtual NUBAN derived
+  // from customer id, Module 3). Not a real bank account — routes repayments
+  // to this borrower's loan account(s).
+  const virtualAccount = customer?.id
+    ? `400${String(customer.id).slice(-6)}`
+    : null
+
+  const outstanding = activeLoan?.amount_outstanding_kobo ?? null
+  const totalPaid = activeLoan?.total_paid_kobo ?? null
+
+  async function handlePayNow() {
+    if (!activeLoan) return
+    if (!/^\d+$/.test(payNowAmount) || Number(payNowAmount) <= 0) {
+      setPayNowError('Please enter a valid amount.')
+      return
+    }
+
+    const amountKobo = Number(payNowAmount) * 100
+    const reference = `REPAY-${crypto.randomUUID()}`
+
+    setPayNowProcessing(true)
+    setPayNowError(null)
+    setPayNowSuccess(null)
+
+    try {
+      const result = await processRepayment({
+        loanAccountId: activeLoan.id,
+        amountKobo,
+        reference,
+        paymentMethod: 'virtual_account',
+      })
+
+      setPayNowSuccess({ message: result.message, newBalanceKobo: result.newBalanceKobo })
+      setPayNowAmount('')
+      // Refresh to reflect updated balance.
+      await reload()
+    } catch (err: any) {
+      setPayNowError(err.message || 'Repayment failed. Please try again.')
+    } finally {
+      setPayNowProcessing(false)
+    }
+  }
 
   if (loading) return <Spinner label="Loading your loans and applications…" />
   if (error) return <Alert tone="error">{error}</Alert>
@@ -195,6 +271,128 @@ export default function MyLoans() {
 
   return (
     <div className="space-y-6">
+      {/* =========================================
+          Borrower & Loan Details Card (Module 3)
+      ========================================= */}
+      <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
+        <div className="lg:col-span-3">
+          <div className="rounded-2xl border border-[#DCE5F1] bg-white p-6 shadow-sm">
+            <h2 className="font-heading text-lg font-extrabold text-[#061E45] mb-4">
+              Your Loan Details
+            </h2>
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div>
+                <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">Customer</span>
+                <p className="mt-0.5 font-semibold text-navy-900">{customer?.full_name || customer?.email || '—'}</p>
+              </div>
+              <div>
+                <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">Customer Number</span>
+                <p className="mt-0.5 font-mono text-xs text-[#475467]">{customer?.customer_number || '—'}</p>
+              </div>
+              <div>
+                <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">KYC Status</span>
+                <p className={`mt-0.5 font-semibold text-xs capitalize ${customer?.kyc_status === 'complete' ? 'text-[#166534]' : 'text-[#92400E]'}`}>
+                  {customer?.kyc_status || '—'}
+                </p>
+              </div>
+              <div>
+                <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">Active Loan</span>
+                <p className="mt-0.5 font-mono text-xs font-bold text-navy-900">{activeLoan?.loan_ref || '—'}</p>
+              </div>
+              <div>
+                <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">Status</span>
+                <p className={`mt-0.5 font-semibold text-xs ${activeLoan?.status === 'active_loan' ? 'text-[#166534]' : 'text-[#667085]'}`}>
+                  {activeLoan?.status || '—'}
+                </p>
+              </div>
+              <div>
+                <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">Disbursed At</span>
+                <p className="mt-0.5 font-mono text-xs text-[#475467]">{activeLoan?.disbursed_at ? formatDate(activeLoan.disbursed_at) : '—'}</p>
+              </div>
+            </div>
+
+            <div className="mt-6 rounded-xl border border-[#DCE5F1] bg-[#F1F6FE]/60 p-5">
+              <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#061E45] mb-3">Balances</h3>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                <div className="rounded-lg bg-white p-3">
+                  <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">Outstanding</span>
+                  <p className="mt-0.5 font-mono font-bold text-red-700">{outstanding != null ? formatNaira(outstanding) : '—'}</p>
+                </div>
+                <div className="rounded-lg bg-white p-3">
+                  <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">Total Paid</span>
+                  <p className="mt-0.5 font-mono font-bold text-[#166534]">{totalPaid != null ? formatNaira(totalPaid) : '—'}</p>
+                </div>
+                <div className="rounded-lg bg-white p-3 border border-[#0B2F5B]">
+                  <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#0B2F5B]">Payout Verified</span>
+                  <p className={`mt-0.5 font-mono text-xs font-bold ${customer?.payout_account_verified ? 'text-[#166534]' : 'text-[#92400E]'}`}>
+                    {customer?.payout_account_verified ? 'Yes' : 'No'}
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="lg:col-span-1">
+          {/* =========================================
+              Temporary Repayment Virtual Account Card (Module 3)
+          ========================================= */}
+          <div className="rounded-2xl border-2 border-[#0B2F5B] bg-[#072452] text-white p-6 shadow-lg">
+            <div className="flex items-center gap-2 mb-3">
+              <span className="w-2 h-2 rounded-full bg-[#FFD036]" />
+              <h3 className="text-sm font-extrabold text-[#FFD036] uppercase tracking-wide">Repay Via Virtual Account</h3>
+            </div>
+            <p className="text-[11px] text-[#DCE5F1]/80 mb-4">
+              Transfer funds to this virtual account to repay your loan. Payments
+              are matched automatically to your active loan account.
+            </p>
+            <div className="flex items-center justify-between mb-4">
+              <span className="text-xs font-medium text-[#DCE5F1]">Account Number</span>
+              <span className="font-mono text-xl font-bold text-white">{virtualAccount || '—'}</span>
+            </div>
+            <div className="flex items-center justify-between mb-4">
+              <span className="text-xs font-medium text-[#DCE5F1]">Account Name</span>
+              <span className="text-xs font-medium text-white truncate max-w-[120px]">{customer?.full_name || 'CLOBANS FINANCE CUSTOMER'}</span>
+            </div>
+            <div className="flex items-center justify-between mb-6">
+              <span className="text-xs font-medium text-[#DCE5F1]">Bank</span>
+              <span className="text-xs font-medium text-white">CLOBANS MFB (Virtual)</span>
+            </div>
+            <Button
+              type="button"
+              onClick={() => { setPayNowAmount(''); setPayNowError(null); setPayNowSuccess(null); setPayNowOpen(true) }}
+              className="w-full rounded-xl bg-[#FFD036] px-4 py-2.5 text-sm font-extrabold !text-[#061E45] hover:bg-[#FFE066]"
+              style={{ color: '#061E45' }}
+            >
+              Pay Now
+            </Button>
+          </div>
+
+          <div className="mt-4 rounded-xl border border-[#DCE5F1] bg-white p-4">
+            <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">Quick Actions</span>
+            <div className="mt-2 flex flex-col gap-2">
+              <Button
+                variant="secondary"
+                onClick={() => navigate(`/borrower/repayment-schedule${activeLoan ? `?loan=${activeLoan.id}` : ''}`)}
+                className="w-full text-xs justify-between"
+              >
+                <span>View Repayment Schedule</span>
+              </Button>
+              <Button
+                variant="secondary"
+                onClick={() => navigate(`/borrower/payment-history${activeLoan ? `?loan=${activeLoan.id}` : ''}`)}
+                className="w-full text-xs justify-between"
+              >
+                <span>View Payment History</span>
+              </Button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* =========================================
+          Loans & Applications Table (existing)
+      ========================================= */}
       <div>
         <h1 className="text-2xl font-bold text-navy-900">My Loans &amp; Applications</h1>
         <p className="mt-1 text-sm text-muted">
@@ -218,6 +416,76 @@ export default function MyLoans() {
           }
         }}
       />
+
+      {/* =========================================
+          Pay Now Modal (Module 3)
+      ========================================= */}
+      {payNowOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center">
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setPayNowOpen(false)} />
+          <div className="relative bg-white rounded-2xl border border-[#DCE5F1] p-6 max-w-md w-full mx-4 shadow-2xl">
+            <div className="flex items-center justify-between mb-4">
+              <h2 className="font-heading text-lg font-extrabold text-[#061E45]">Pay Now</h2>
+              <Button type="button" variant="secondary" onClick={() => setPayNowOpen(false)} className="p-1">
+                ✕
+              </Button>
+            </div>
+            <p className="text-xs text-[#475467] mb-4">
+              Enter an amount to repay your active loan ({activeLoan?.loan_ref || '—'}).
+            </p>
+
+            {payNowError && (
+              <div className="mb-4 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] px-3 py-2 text-xs text-[#991B1B]">
+                {payNowError}
+              </div>
+            )}
+
+            {payNowSuccess && (
+              <div className="mb-4 rounded-lg border border-[#22C55E]/30 bg-[#F0FDF4]/60 px-3 py-2 text-xs text-[#166534]">
+                {payNowSuccess.message} <br />
+                New outstanding balance: <span className="font-mono font-bold">{formatNaira(payNowSuccess.newBalanceKobo)}</span>
+              </div>
+            )}
+
+            {!payNowSuccess && (
+              <div className="space-y-3">
+                <label className="block text-xs font-extrabold uppercase tracking-wide text-[#061E45]">
+                  Amount (NGN)
+                </label>
+                <input
+                  type="number"
+                  value={payNowAmount}
+                  onChange={(e) => setPayNowAmount(e.target.value)}
+                  placeholder="e.g. 5000"
+                  className="w-full rounded-lg border border-[#DCE5F1] bg-[#F8FAFD] px-3 py-2.5 text-sm text-navy-900 focus:border-[#0B2F5B] focus:outline-none"
+                />
+                <p className="text-[10px] text-[#667085]">
+                  Outstanding balance: {outstanding != null ? formatNaira(outstanding) : '—'}
+                </p>
+                <Button
+                  type="button"
+                  onClick={handlePayNow}
+                  disabled={payNowProcessing || !payNowAmount}
+                  loading={payNowProcessing}
+                  className="w-full rounded-xl bg-[#0B2F5B] px-5 py-3 text-sm font-extrabold text-white hover:bg-[#083a6e] disabled:bg-[#DCE5F1] disabled:text-[#667085]"
+                >
+                  Confirm Payment
+                </Button>
+              </div>
+            )}
+
+            {payNowSuccess && (
+              <Button
+                type="button"
+                onClick={() => setPayNowOpen(false)}
+                className="w-full rounded-xl bg-[#166534] px-5 py-3 text-sm font-extrabold text-white hover:bg-[#15803d]"
+              >
+                Done
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }
