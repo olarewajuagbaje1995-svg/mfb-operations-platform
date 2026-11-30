@@ -115,15 +115,17 @@ async function testModeFallback(
   if (repayErr) throw new Error(`Repayment record insert failed: ${repayErr.message}`)
 
   // 2. Waterfall the payment across unpaid instalments (oldest first).
-  //    Live repayment_schedule columns: id, amount_due, amount_paid, status, ...
+  //    PostgREST does not support SQL `as` aliases inside `.select(...)`, so
+  //    columns are read directly from each row (amount_due / amount_paid are
+  //    live repayment_schedule columns).
   let instalments: { id: string; due: number; paid: number }[] = []
   const { data: rows, error: schedErr } = await supabase
     .from('repayment_schedule')
-    .select('id, amount_due as due, amount_paid as paid')
+    .select('id, amount_due, amount_paid')
     .eq('loan_account_id', loanAccountId)
     .order('instalment_no', { ascending: true })
   if (schedErr) throw new Error(`Repayment schedule load failed: ${schedErr.message}`)
-  instalments = (rows ?? []).map((r: any) => ({ id: r.id, due: Number(r.due ?? 0), paid: Number(r.paid ?? 0) }))
+  instalments = (rows ?? []).map((r: any) => ({ id: r.id, due: Number(r.amount_due ?? 0), paid: Number(r.amount_paid ?? 0) }))
 
   let remaining = amountKobo
   for (const inst of instalments) {
