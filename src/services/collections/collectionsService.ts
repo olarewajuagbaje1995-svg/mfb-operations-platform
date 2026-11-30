@@ -597,6 +597,55 @@ export async function fetchDpdBucketSummary(
 }
 
 // ---------------------------------------------------------------------------
+// Active loan accounts available for collections assignment
+// ---------------------------------------------------------------------------
+
+export interface CollectionsLoanAccount {
+  id: string
+  loanRef: string
+  applicationId: string | null
+  customerId: string | null
+  outstandingKobo: number
+  borrowerName: string | null
+  customerNumber: string | null
+}
+
+export async function fetchCollectionsLoanAccounts(
+  orgId: string
+): Promise<CollectionsLoanAccount[]> {
+  const rows = await safeOrderedQuery(
+    () =>
+      supabase
+        .from('loan_accounts')
+        .select(`
+          id, loan_ref, application_id, customer_id, amount_outstanding_kobo, status,
+          customers (full_name, customer_number)
+        `)
+        .eq('org_id', orgId)
+        .eq('status', 'active_loan')
+        .order('loan_ref', { ascending: true }),
+    () =>
+      supabase
+        .from('loan_accounts')
+        .select(`
+          id, loan_ref, application_id, customer_id, amount_outstanding_kobo, status,
+          customers (full_name, customer_number)
+        `)
+        .eq('org_id', orgId)
+        .eq('status', 'active_loan')
+  )
+  return rows.map((row: any) => ({
+    id: row.id,
+    loanRef: row.loan_ref,
+    applicationId: row.application_id,
+    customerId: row.customer_id,
+    outstandingKobo: Number(row.amount_outstanding_kobo ?? 0),
+    borrowerName: row.customers?.full_name ?? null,
+    customerNumber: row.customers?.customer_number ?? null,
+  }))
+}
+
+// ---------------------------------------------------------------------------
 // Arrears follow-ups
 // ---------------------------------------------------------------------------
 

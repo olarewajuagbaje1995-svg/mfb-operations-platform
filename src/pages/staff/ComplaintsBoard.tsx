@@ -5,6 +5,7 @@ import { Spinner, Alert, EmptyState } from '@/components/feedback'
 import { Button } from '@/components/Button'
 import { TextAreaField } from '@/components/Field'
 import { formatDate } from '@/utils/format'
+import SectionGuide from '@/components/SectionGuide'
 import { Search, CheckCircle, Clock, MessageSquareWarning } from 'lucide-react'
 
 type ComplaintFilter = 'all' | 'new' | 'investigating' | 'resolved'
@@ -124,6 +125,23 @@ export default function ComplaintsBoard() {
             </div>
           </div>
         </div>
+
+        <SectionGuide
+          sections={[
+            {
+              title: 'Complaints & Support — Ticket Management',
+              description:
+              'Investigate customer support tickets and update SLA statuses from new to resolved.',
+              items: [
+                'Search complaints by reference, customer name or subject.',
+                'Filter by status: New, Investigating, Resolved or All.',
+                'Click a ticket to open its details panel with description, customer info and related loan reference.',
+                'Mark a ticket as Investigating when work begins, then Resolved with customer-visible resolution notes.',
+                'Resolved tickets show resolution notes and the resolved-on date.',
+              ],
+            },
+          ]}
+        />
 
         <div className="flex-1 overflow-y-auto custom-scrollbar">
           {filteredComplaints.length === 0 ? (

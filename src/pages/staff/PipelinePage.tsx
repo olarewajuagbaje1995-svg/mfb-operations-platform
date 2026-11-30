@@ -10,6 +10,7 @@ import { StatusBadge } from '@/components/StatusBadge'
 import { Button } from '@/components/Button'
 import { formatNaira, formatDate } from '@/utils/format'
 import type { ApplicationStatus } from '@/types/status'
+import SectionGuide from '@/components/SectionGuide'
 import { isValidBankCode } from '@/services/banking/bankDirectory'
 
 export default function PipelinePage() {
@@ -169,6 +170,22 @@ export default function PipelinePage() {
           </select>
         </div>
       </div>
+
+      <SectionGuide
+        sections={[
+          {
+            title: 'Loan Pipeline — Application Management',
+            description:
+              'Monitor and manage all customer loan applications in real time, with KYC review, credit scoring and disbursement workflows.',
+            items: [
+              'Every row is one application: reference, applicant, loan product, requested amount, status and submission date.',
+              'Use the status filter to focus on New Application, KYC Review, Credit Assessment, Awaiting Approval, Active Loan or Declined.',
+              'Click a row to open the application detail page (documents, credit assessment, decision).',
+              'Payout Bank & BVN Verification (Module 1): staff can re-verify the payout account name and BVN match before disbursement; BVN is masked for NDPR compliance.',
+            ],
+          },
+        ]}
+      />
 
       {/* =========================================
           Payout Bank & BVN Verification Card (Module 1)

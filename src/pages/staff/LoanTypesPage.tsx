@@ -6,6 +6,7 @@ import { Button } from '@/components/Button'
 import { TextField, TextAreaField } from '@/components/Field'
 import { DataTable, type Column } from '@/components/DataTable'
 import { Modal } from '@/components/Modal'
+import SectionGuide from '@/components/SectionGuide'
 
 export default function LoanTypesPage() {
   const { activeOrg, hasRole } = useAuth()
@@ -111,6 +112,22 @@ export default function LoanTypesPage() {
         </div>
         {isAdmin && <Button onClick={() => setIsModalOpen(true)}>+ New Loan Type</Button>}
       </div>
+
+      <SectionGuide
+        sections={[
+          {
+            title: 'Loan Product Types — Category Management',
+            description:
+              'Manage the custom loan categories available when creating products and public filters.',
+            items: [
+              'Each loan type has a code, name and optional description used across product creation and public filters.',
+              'MFB admins can create new loan type categories via the + New Loan Type button.',
+              'MFB admins can delete loan type categories that are no longer needed.',
+              'Non-admin staff can view loan types but cannot create or delete them.',
+            ],
+          },
+        ]}
+      />
 
       <section className="rounded-xl border border-slate-200 bg-white shadow-sm p-6">
         {error && <div className="mb-4"><Alert tone="error">{error}</Alert></div>}

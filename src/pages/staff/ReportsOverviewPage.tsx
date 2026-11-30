@@ -27,7 +27,8 @@ import {
 import { Alert, EmptyState, Spinner } from '@/components/feedback'
 import { Button } from '@/components/Button'
 import { DataTable } from '@/components/DataTable'
-import { formatNaira, formatDate } from '@/utils/format'
+import { formatNairaFromKobo, formatOfficerName, formatDate } from '@/utils/format'
+import SectionGuide from '@/components/SectionGuide'
 
 type ReportType =
   | 'portfolio'
@@ -370,37 +371,37 @@ export default function ReportsOverviewPage() {
       },
       {
         label: 'Outstanding Principal',
-        value: formatNaira(p.totalOutstandingPrincipalKobo),
-        sub: `Disbursed ${formatNaira(p.totalDisbursedKobo)}`,
+        value: formatNairaFromKobo(p.totalOutstandingPrincipalKobo),
+        sub: `Disbursed ${formatNairaFromKobo(p.totalDisbursedKobo)}`,
         tone: 'info' as const,
       },
       {
         label: 'Collected Repayments',
-        value: formatNaira(p.totalCollectedKobo),
+        value: formatNairaFromKobo(p.totalCollectedKobo),
         sub: `Efficiency ${p.collectionEfficiencyPct}%`,
         tone: p.collectionEfficiencyPct >= 80 ? 'success' : 'warning' as const,
       },
       {
         label: 'PAR 1-30',
-        value: formatNaira(p.par1_30Kobo),
+        value: formatNairaFromKobo(p.par1_30Kobo),
         sub: '1–30 days overdue',
         tone: p.par1_30Kobo > 0 ? 'warning' : 'info' as const,
       },
       {
         label: 'PAR 31-60',
-        value: formatNaira(p.par31_60Kobo),
+        value: formatNairaFromKobo(p.par31_60Kobo),
         sub: '31–60 days overdue',
         tone: p.par31_60Kobo > 0 ? 'warning' : 'info' as const,
       },
       {
         label: 'PAR 61-90',
-        value: formatNaira(p.par61_90Kobo),
+        value: formatNairaFromKobo(p.par61_90Kobo),
         sub: '61–90 days overdue',
         tone: p.par61_90Kobo > 0 ? 'warning' : 'info' as const,
       },
       {
         label: 'PAR 90+',
-        value: formatNaira(p.par90PlusKobo),
+        value: formatNairaFromKobo(p.par90PlusKobo),
         sub: '90+ days overdue',
         tone: p.par90PlusKobo > 0 ? 'error' : 'info' as const,
       },
@@ -433,6 +434,25 @@ export default function ReportsOverviewPage() {
           and repayment tables. Every export is logged for audit.
         </p>
       </div>
+
+      <SectionGuide
+        sections={[
+          {
+            title: 'Reports & Analytics — Executive Reporting',
+            description:
+              'Server-side reports over the ledger, loan, disbursement and repayment tables, with CSV / printable HTML export and full audit logging.',
+            items: [
+              'Portfolio Summary: active loans, outstanding principal, disbursed/collected volumes, PAR 1-30/31-60/61-90/90+ buckets and collection efficiency.',
+              'Disbursement Report: per-disbursement rows with maker, checker and loan status.',
+              'Repayment Collection Report: per-repayment rows with allocation breakdown (principal/interest/fee).',
+              'Arrears / PAR Aging: PAR buckets as of a selected date.',
+              'Financial Statement Summary: trial-balance / ledger balances reconciled to posted journal entries.',
+              'Officer / Branch Performance: per-officer loans, collections and PAR 90+.',
+              'Every export (CSV or HTML/print) is logged in report_generation_logs and audit_logs.',
+            ],
+          },
+        ]}
+      />
 
       {error && <Alert tone="error">{error}</Alert>}
 
@@ -541,15 +561,15 @@ export default function ReportsOverviewPage() {
                 </div>
                 <div className="p-3 rounded-lg border border-line bg-slate-50">
                   <p className="text-xs font-medium text-muted">Outstanding Principal</p>
-                  <p className="mt-1 font-mono font-bold text-ink">{formatNaira(portfolio.totalOutstandingPrincipalKobo)}</p>
+                  <p className="mt-1 font-mono font-bold text-ink">{formatNairaFromKobo(portfolio.totalOutstandingPrincipalKobo)}</p>
                 </div>
                 <div className="p-3 rounded-lg border border-line bg-slate-50">
                   <p className="text-xs font-medium text-muted">Disbursed</p>
-                  <p className="mt-1 font-mono font-bold text-ink">{formatNaira(portfolio.totalDisbursedKobo)}</p>
+                  <p className="mt-1 font-mono font-bold text-ink">{formatNairaFromKobo(portfolio.totalDisbursedKobo)}</p>
                 </div>
                 <div className="p-3 rounded-lg border border-line bg-slate-50">
                   <p className="text-xs font-medium text-muted">Collected</p>
-                  <p className="mt-1 font-mono font-bold text-ink">{formatNaira(portfolio.totalCollectedKobo)}</p>
+                  <p className="mt-1 font-mono font-bold text-ink">{formatNairaFromKobo(portfolio.totalCollectedKobo)}</p>
                 </div>
                 <div className="p-3 rounded-lg border border-line bg-slate-50">
                   <p className="text-xs font-medium text-muted">Collection Efficiency</p>
@@ -557,19 +577,19 @@ export default function ReportsOverviewPage() {
                 </div>
                 <div className="p-3 rounded-lg border border-line bg-slate-50">
                   <p className="text-xs font-medium text-muted">PAR 1-30</p>
-                  <p className="mt-1 font-mono font-bold text-ink">{formatNaira(portfolio.par1_30Kobo)}</p>
+                  <p className="mt-1 font-mono font-bold text-ink">{formatNairaFromKobo(portfolio.par1_30Kobo)}</p>
                 </div>
                 <div className="p-3 rounded-lg border border-line bg-slate-50">
                   <p className="text-xs font-medium text-muted">PAR 31-60</p>
-                  <p className="mt-1 font-mono font-bold text-ink">{formatNaira(portfolio.par31_60Kobo)}</p>
+                  <p className="mt-1 font-mono font-bold text-ink">{formatNairaFromKobo(portfolio.par31_60Kobo)}</p>
                 </div>
                 <div className="p-3 rounded-lg border border-line bg-slate-50">
                   <p className="text-xs font-medium text-muted">PAR 61-90</p>
-                  <p className="mt-1 font-mono font-bold text-ink">{formatNaira(portfolio.par61_90Kobo)}</p>
+                  <p className="mt-1 font-mono font-bold text-ink">{formatNairaFromKobo(portfolio.par61_90Kobo)}</p>
                 </div>
                 <div className="p-3 rounded-lg border border-line bg-slate-50">
                   <p className="text-xs font-medium text-muted">PAR 90+</p>
-                  <p className="mt-1 font-mono font-bold text-ink">{formatNaira(portfolio.par90PlusKobo)}</p>
+                  <p className="mt-1 font-mono font-bold text-ink">{formatNairaFromKobo(portfolio.par90PlusKobo)}</p>
                 </div>
               </div>
             </div>
@@ -578,12 +598,12 @@ export default function ReportsOverviewPage() {
               columns={[
                 { key: 'disbursementRef', header: 'Disbursement Ref', render: (r: DisbursementReportRow) => r.disbursementRef ?? '—' },
                 { key: 'loanRef', header: 'Loan Ref', render: (r: DisbursementReportRow) => r.loanRef ?? '—' },
-                { key: 'amountKobo', header: 'Amount', render: (r: DisbursementReportRow) => formatNaira(r.amountKobo), className: 'text-right' },
+                { key: 'amountKobo', header: 'Amount', render: (r: DisbursementReportRow) => formatNairaFromKobo(r.amountKobo), className: 'text-right' },
                 { key: 'disbursementDate', header: 'Date', render: (r: DisbursementReportRow) => formatDate(r.disbursementDate) },
                 { key: 'method', header: 'Method', render: (r: DisbursementReportRow) => r.method ?? '—' },
                 { key: 'disbursementStatus', header: 'Status', render: (r: DisbursementReportRow) => r.disbursementStatus ?? '—' },
-                { key: 'makerId', header: 'Maker', render: (r: DisbursementReportRow) => r.makerId ?? '—' },
-                { key: 'checkerId', header: 'Checker', render: (r: DisbursementReportRow) => r.checkerId ?? '—' },
+                { key: 'makerId', header: 'Maker', render: (r: DisbursementReportRow) => formatOfficerName(r.makerId, user) },
+                { key: 'checkerId', header: 'Checker', render: (r: DisbursementReportRow) => formatOfficerName(r.checkerId, user) },
                 { key: 'loanStatus', header: 'Loan Status', render: (r: DisbursementReportRow) => r.loanStatus ?? '—' },
               ]}
               rows={disbursements}
@@ -597,13 +617,13 @@ export default function ReportsOverviewPage() {
                 { key: 'repaymentRef', header: 'Repayment Ref', render: (r: RepaymentCollectionReportRow) => r.repaymentRef ?? '—' },
                 { key: 'loanRef', header: 'Loan Ref', render: (r: RepaymentCollectionReportRow) => r.loanRef ?? '—' },
                 { key: 'paymentDate', header: 'Date', render: (r: RepaymentCollectionReportRow) => formatDate(r.paymentDate) },
-                { key: 'amountKobo', header: 'Amount', render: (r: RepaymentCollectionReportRow) => formatNaira(r.amountKobo), className: 'text-right' },
+                { key: 'amountKobo', header: 'Amount', render: (r: RepaymentCollectionReportRow) => formatNairaFromKobo(r.amountKobo), className: 'text-right' },
                 { key: 'method', header: 'Method', render: (r: RepaymentCollectionReportRow) => r.method ?? '—' },
                 { key: 'repaymentStatus', header: 'Status', render: (r: RepaymentCollectionReportRow) => r.repaymentStatus ?? '—' },
-                { key: 'recordedBy', header: 'Recorded By', render: (r: RepaymentCollectionReportRow) => r.recordedBy ?? '—' },
-                { key: 'principalPaidKobo', header: 'Principal', render: (r: RepaymentCollectionReportRow) => formatNaira(r.principalPaidKobo), className: 'text-right' },
-                { key: 'interestPaidKobo', header: 'Interest', render: (r: RepaymentCollectionReportRow) => formatNaira(r.interestPaidKobo), className: 'text-right' },
-                { key: 'feePaidKobo', header: 'Fee', render: (r: RepaymentCollectionReportRow) => formatNaira(r.feePaidKobo), className: 'text-right' },
+                { key: 'recordedBy', header: 'Recorded By', render: (r: RepaymentCollectionReportRow) => formatOfficerName(r.recordedBy, user) },
+                { key: 'principalPaidKobo', header: 'Principal', render: (r: RepaymentCollectionReportRow) => formatNairaFromKobo(r.principalPaidKobo), className: 'text-right' },
+                { key: 'interestPaidKobo', header: 'Interest', render: (r: RepaymentCollectionReportRow) => formatNairaFromKobo(r.interestPaidKobo), className: 'text-right' },
+                { key: 'feePaidKobo', header: 'Fee', render: (r: RepaymentCollectionReportRow) => formatNairaFromKobo(r.feePaidKobo), className: 'text-right' },
               ]}
               rows={repayments}
               rowKey={(r: RepaymentCollectionReportRow) => r.repaymentRef ?? r.repaymentId}
@@ -615,7 +635,7 @@ export default function ReportsOverviewPage() {
               columns={[
                 { key: 'bucket', header: 'PAR Bucket', render: (r: ParAgingBucket) => r.bucket },
                 { key: 'loanCount', header: 'Loan Count', render: (r: ParAgingBucket) => String(r.loanCount), className: 'text-right' },
-                { key: 'outstandingPrincipalKobo', header: 'Outstanding Principal', render: (r: ParAgingBucket) => formatNaira(r.outstandingPrincipalKobo), className: 'text-right' },
+                { key: 'outstandingPrincipalKobo', header: 'Outstanding Principal', render: (r: ParAgingBucket) => formatNairaFromKobo(r.outstandingPrincipalKobo), className: 'text-right' },
               ]}
               rows={arrears}
               rowKey={(r: ParAgingBucket) => r.bucket}
@@ -628,9 +648,9 @@ export default function ReportsOverviewPage() {
                 { key: 'accountCode', header: 'Account Code', render: (r: FinancialStatementRow) => r.accountCode },
                 { key: 'accountName', header: 'Account Name', render: (r: FinancialStatementRow) => r.accountName },
                 { key: 'accountType', header: 'Type', render: (r: FinancialStatementRow) => r.accountType },
-                { key: 'totalDebitKobo', header: 'Debit (kobo)', render: (r: FinancialStatementRow) => formatNaira(r.totalDebitKobo), className: 'text-right' },
-                { key: 'totalCreditKobo', header: 'Credit (kobo)', render: (r: FinancialStatementRow) => formatNaira(r.totalCreditKobo), className: 'text-right' },
-                { key: 'balanceKobo', header: 'Balance (kobo)', render: (r: FinancialStatementRow) => formatNaira(r.balanceKobo), className: 'text-right' },
+                { key: 'totalDebitKobo', header: 'Debit', render: (r: FinancialStatementRow) => formatNairaFromKobo(r.totalDebitKobo), className: 'text-right' },
+                { key: 'totalCreditKobo', header: 'Credit', render: (r: FinancialStatementRow) => formatNairaFromKobo(r.totalCreditKobo), className: 'text-right' },
+                { key: 'balanceKobo', header: 'Balance', render: (r: FinancialStatementRow) => formatNairaFromKobo(r.balanceKobo), className: 'text-right' },
               ]}
               rows={financial}
               rowKey={(r: FinancialStatementRow) => r.accountCode}
@@ -640,12 +660,12 @@ export default function ReportsOverviewPage() {
           ) : (
             <DataTable
               columns={[
-                { key: 'officerId', header: 'Officer ID', render: (r: OfficerPerformanceRow) => r.officerId ?? '—' },
+                { key: 'officerId', header: 'Officer ID', render: (r: OfficerPerformanceRow) => formatOfficerName(r.officerId, user) },
                 { key: 'officerName', header: 'Officer', render: (r: OfficerPerformanceRow) => r.officerName ?? '—' },
                 { key: 'activeLoans', header: 'Active Loans', render: (r: OfficerPerformanceRow) => String(r.activeLoans), className: 'text-right' },
-                { key: 'totalOutstandingPrincipalKobo', header: 'Outstanding', render: (r: OfficerPerformanceRow) => formatNaira(r.totalOutstandingPrincipalKobo), className: 'text-right' },
-                { key: 'totalCollectedKobo', header: 'Collected', render: (r: OfficerPerformanceRow) => formatNaira(r.totalCollectedKobo), className: 'text-right' },
-                { key: 'par90PlusKobo', header: 'PAR 90+', render: (r: OfficerPerformanceRow) => formatNaira(r.par90PlusKobo), className: 'text-right' },
+                { key: 'totalOutstandingPrincipalKobo', header: 'Outstanding', render: (r: OfficerPerformanceRow) => formatNairaFromKobo(r.totalOutstandingPrincipalKobo), className: 'text-right' },
+                { key: 'totalCollectedKobo', header: 'Collected', render: (r: OfficerPerformanceRow) => formatNairaFromKobo(r.totalCollectedKobo), className: 'text-right' },
+                { key: 'par90PlusKobo', header: 'PAR 90+', render: (r: OfficerPerformanceRow) => formatNairaFromKobo(r.par90PlusKobo), className: 'text-right' },
               ]}
               rows={performance}
               rowKey={(r: OfficerPerformanceRow) => r.officerId ?? ''}

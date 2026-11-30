@@ -1,6 +1,17 @@
 // src/services/banking/processRepaymentService.ts
 // Calls the process-repayment Edge Function (server-side) to record a borrower
 // repayment against a loan account. Requires an authenticated session.
+//
+// Test-mode fallback: the process-repayment Edge Function is not deployed on
+// the live project (ddplmqbamnegfkseikei), so a network failure ("Failed to
+// fetch", HTTP 404) falls back to writing the repayment directly to Supabase:
+//   1. insert a repayment record (repayments)
+//   2. waterfall the amount across unpaid repayment_schedule instalments
+//      (oldest first; column names amount_due/amount_due_kobo are detected at
+//       runtime because the live schema varies)
+//   3. decrement loan_accounts.amount_outstanding_kobo / increment total_paid_kobo
+//   4. log the repayment to audit_trail
+// All writes are org-scoped and idempotent on idempotency_key.
 import { supabase } from '@/lib/supabase'
 
 export interface ProcessRepaymentParams {
@@ -23,6 +34,168 @@ export interface ProcessRepaymentResult {
   message: string
 }
 
+const NOW = () => new Date().toISOString()
+
+function isNetworkFailure(err: any): boolean {
+  const message = (err?.message ?? String(err ?? '')).toLowerCase()
+  return (
+    err instanceof TypeError ||
+    /failed to fetch/.test(message) ||
+    /404/.test(message) ||
+    /unexpected end of json input/.test(message) || // HTML 404 body parsed as JSON
+    /edge function/.test(message)
+  )
+}
+
+async function testModeFallback(
+  params: ProcessRepaymentParams,
+  userId: string,
+): Promise<ProcessRepaymentResult> {
+  const { loanAccountId, applicationId, amountKobo, reference, idempotencyKey, paymentMethod } = params
+  const key = idempotencyKey ?? `repay-${reference}`
+  const now = NOW()
+
+  if (!loanAccountId) throw new Error('Repayment failed: no loan account specified.')
+
+  // Resolve the loan account + organisation so all writes stay org-scoped.
+  const { data: account, error: acctErr } = await supabase
+    .from('loan_accounts')
+    .select('id, org_id, amount_outstanding_kobo, total_paid_kobo')
+    .eq('id', loanAccountId)
+    .maybeSingle()
+  if (acctErr || !account) {
+    throw new Error('Repayment failed: loan account not found or not visible to you.')
+  }
+  const orgId = account.org_id
+
+  // Idempotency: a repayment with this key was already recorded.
+  const { data: existing } = await supabase
+    .from('repayments')
+    .select('id, repayment_ref, amount, status, created_at')
+    .eq('idempotency_key', key)
+    .maybeSingle()
+  if (existing) {
+    return {
+      loanAccountId,
+      amountKobo: Number(existing.amount),
+      reference: existing.repayment_ref ?? reference,
+      idempotencyKey: key,
+      provider: 'test_mode',
+      status: existing.status ?? 'settled',
+      newBalanceKobo: Number(account.amount_outstanding_kobo ?? 0),
+      message: 'Repayment already recorded (idempotent retry — no duplicate written).',
+    }
+  }
+
+  // 1. Insert the repayment record. Live repayments columns:
+  //    repayment_ref, org_id, loan_account_id, payment_date, amount, method,
+  //    recorded_by, idempotency_key, note, status, created_at, updated_at.
+  const { data: repayment, error: repayErr } = await supabase
+    .from('repayments')
+    .insert({
+      repayment_ref: reference,
+      org_id: orgId,
+      loan_account_id: loanAccountId,
+      payment_date: now,
+      amount: amountKobo,
+      method: paymentMethod ?? 'bank_transfer',
+      recorded_by: userId,
+      idempotency_key: key,
+      note: 'Recorded in test mode (process-repayment Edge Function not deployed).',
+      status: 'settled',
+      created_at: now,
+      updated_at: now,
+    })
+    .select('id')
+    .single()
+  if (repayErr) throw new Error(`Repayment record insert failed: ${repayErr.message}`)
+
+  // 2. Waterfall the payment across unpaid instalments (oldest first).
+  //    Detect which column names the live repayment_schedule uses.
+  let instalments: { id: string; due: number; paid: number }[] = []
+  let paidColumn = 'amount_paid'
+  const { data: koboRows, error: koboErr } = await supabase
+    .from('repayment_schedule')
+    .select('id, amount_due_kobo as due, amount_paid_kobo as paid')
+    .eq('loan_account_id', loanAccountId)
+    .order('instalment_no', { ascending: true })
+  if (koboRows) {
+    instalments = koboRows.map((r: any) => ({ id: r.id, due: Number(r.due ?? 0), paid: Number(r.paid ?? 0) }))
+    paidColumn = 'amount_paid_kobo'
+  } else {
+    const { data: rows, error: err } = await supabase
+      .from('repayment_schedule')
+      .select('id, amount_due as due, amount_paid as paid')
+      .eq('loan_account_id', loanAccountId)
+      .order('instalment_no', { ascending: true })
+    if (err) throw new Error(`Repayment schedule load failed: ${err.message}`)
+    instalments = (rows ?? []).map((r: any) => ({ id: r.id, due: Number(r.due ?? 0), paid: Number(r.paid ?? 0) }))
+    paidColumn = 'amount_paid'
+  }
+
+  let remaining = amountKobo
+  for (const inst of instalments) {
+    if (remaining <= 0) break
+    const payable = Math.max(0, inst.due - inst.paid)
+    if (payable <= 0) continue
+    const pay = Math.min(remaining, payable)
+    const newPaid = inst.paid + pay
+    const { error: updErr } = await supabase
+      .from('repayment_schedule')
+      .update({ [paidColumn]: newPaid, status: newPaid >= inst.due ? 'paid' : 'partially_paid' })
+      .eq('id', inst.id)
+    if (updErr) throw new Error(`Instalment update failed: ${updErr.message}`)
+    remaining -= pay
+  }
+
+  // 3. Update loan account totals (borrower-facing balance).
+  const paidTotal = amountKobo - remaining
+  const newOutstanding = Math.max(0, Number(account.amount_outstanding_kobo ?? 0) - paidTotal)
+  const newTotalPaid = Number(account.total_paid_kobo ?? 0) + paidTotal
+  const { error: loanErr } = await supabase
+    .from('loan_accounts')
+    .update({
+      amount_outstanding_kobo: newOutstanding,
+      total_paid_kobo: newTotalPaid,
+      updated_at: now,
+    })
+    .eq('id', loanAccountId)
+  if (loanErr) throw new Error(`Loan account update failed: ${loanErr.message}`)
+
+  // 4. Audit trail. audit_trail columns: org_id, application_id, action,
+  //    actor_id, details, created_at.
+  const { error: auditErr } = await supabase.from('audit_trail').insert({
+    org_id: orgId,
+    application_id: applicationId ?? null,
+    action: 'repayment_recorded_test_mode',
+    actor_id: userId,
+    details: {
+      loan_account_id: loanAccountId,
+      amount_kobo: amountKobo,
+      reference,
+      idempotency_key: key,
+      payment_method: paymentMethod ?? 'bank_transfer',
+      new_balance_kobo: newOutstanding,
+      paid_total_kobo: paidTotal,
+    },
+    created_at: now,
+  })
+  if (auditErr) throw new Error(`Audit trail insert failed: ${auditErr.message}`)
+
+  return {
+    loanAccountId,
+    amountKobo,
+    reference,
+    idempotencyKey: key,
+    provider: 'test_mode',
+    status: remaining > 0 ? 'processing' : 'settled',
+    newBalanceKobo: newOutstanding,
+    message: remaining > 0
+      ? `Repayment of ₦${(amountKobo / 100).toFixed(2)} partially applied (₦${(paidTotal / 100).toFixed(2)}); ₦${(remaining / 100).toFixed(2)} unallocated.`
+      : `Repayment of ₦${(amountKobo / 100).toFixed(2)} recorded in test mode. New outstanding balance: ₦${(newOutstanding / 100).toFixed(2)}.`,
+  }
+}
+
 export async function processRepayment(
   params: ProcessRepaymentParams,
 ): Promise<ProcessRepaymentResult> {
@@ -36,26 +209,34 @@ export async function processRepayment(
   const edgeFunctionUrl =
     `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/process-repayment`
 
-  const res = await fetch(edgeFunctionUrl, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${session.access_token}`,
-    },
-    body: JSON.stringify({
-      loan_account_id: loanAccountId ?? undefined,
-      application_id: applicationId ?? undefined,
-      amount_kobo: amountKobo,
-      reference,
-      idempotency_key: idempotencyKey ?? `repay-${reference}`,
-      payment_method: paymentMethod ?? 'bank_transfer',
-    }),
-  })
+  try {
+    const res = await fetch(edgeFunctionUrl, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.access_token}`,
+      },
+      body: JSON.stringify({
+        loan_account_id: loanAccountId ?? undefined,
+        application_id: applicationId ?? undefined,
+        amount_kobo: amountKobo,
+        reference,
+        idempotency_key: idempotencyKey ?? `repay-${reference}`,
+        payment_method: paymentMethod ?? 'bank_transfer',
+      }),
+    })
 
-  if (!res.ok) {
-    const err = (await res.json().catch(() => ({}))) as { error?: string; message?: string }
-    throw new Error(err.error || err.message || `Repayment failed (HTTP ${res.status})`)
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string; message?: string }
+      throw new Error(err.error || err.message || `Repayment failed (HTTP ${res.status})`)
+    }
+
+    return (await res.json()) as ProcessRepaymentResult
+  } catch (err: any) {
+    // Edge Function not deployed / unreachable → test-mode direct Supabase writes.
+    if (isNetworkFailure(err)) {
+      return testModeFallback(params, session.user.id)
+    }
+    throw err
   }
-
-  return (await res.json()) as ProcessRepaymentResult
 }

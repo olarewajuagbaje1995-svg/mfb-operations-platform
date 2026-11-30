@@ -5,6 +5,7 @@
 // All monetary amounts are integer kobo. EOD runs server-side via the
 // idempotent run_eod_processing RPC (idempotency per org_id + processing_date).
 import { useEffect, useState, useCallback } from 'react'
+import { Link } from 'react-router-dom'
 import { useAuth } from '@/features/auth/useAuth'
 import {
   runEodProcessing,
@@ -15,7 +16,8 @@ import {
 } from '@/services/collections/collectionsService'
 import { Alert } from '@/components/feedback'
 import { Button } from '@/components/Button'
-import { formatNaira, formatDate } from '@/utils/format'
+import { formatNairaFromKobo, formatDate } from '@/utils/format'
+import SectionGuide from '@/components/SectionGuide'
 
 const SEVERITY_COLOURS: Record<string, string> = {
   low: 'bg-slate-100 text-slate-600',
@@ -100,13 +102,42 @@ export default function CollectionsEODPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-navy-900">End-of-Day Processing</h1>
-        <p className="mt-1 text-sm text-muted">
-          Run EOD processing, view processing logs and review exceptions. Runs are
-          idempotent per organisation and processing date — re-running is safe.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-navy-900">End-of-Day Processing</h1>
+          <p className="mt-1 text-sm text-muted">
+            Run EOD processing, view processing logs and review exceptions. Runs are
+            idempotent per organisation and processing date — re-running is safe.
+          </p>
+        </div>
+        <div className="flex items-end gap-2">
+          <Link
+            to="/staff/collections"
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-navy-900 focus:outline-none focus:border-brand-600"
+          >
+            ← Back to Collections
+          </Link>
+        </div>
       </div>
+
+      <SectionGuide
+        sections={[
+          {
+            title: 'End-of-Day Processing — Portfolio Snapshots',
+            description:
+              'Run idempotent end-of-day aggregation, review processing logs and track portfolio-at-risk exceptions.',
+            items: [
+              'Select a processing date and run EOD aggregation. The idempotency key (org + date) makes re-running safe — a completed run is returned unchanged.',
+              'Latest run card shows the processing date, status and records processed for the most recent EOD run.',
+              'Total loans / Outstanding principal / PAR 90+ roll up the latest daily portfolio snapshot for the organisation.',
+              'Exceptions table lists open/resolved exceptions (type, severity, amount, status, created date) for the selected date.',
+              'Daily portfolio snapshots table shows snapshot date, total loans, outstanding principal and PAR 30/60/90 buckets, with created timestamps.',
+              'Processing log history shows each run: date, status, records processed, started/completed times and any error message.',
+              '← Back to Collections returns to the assignments and recovery dashboard.',
+            ],
+          },
+        ]}
+      />
 
       {error && <Alert tone="error">{error}</Alert>}
 
@@ -154,30 +185,30 @@ export default function CollectionsEODPage() {
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-wider">Latest run</p>
           <p className="mt-1 font-mono font-bold text-xs text-ink">
-            {latest?.processing_date ?? '—'}
+            {latest?.processingDate ?? '—'}
           </p>
           <p className="text-xs text-muted">
-            {latest?.status ?? '—'} · {latest?.records_processed ?? 0} records
+            {latest?.status ?? '—'} · {latest?.recordsProcessed ?? 0} records
           </p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-wider">Total loans</p>
           <p className="mt-1 text-2xl font-bold text-navy-900">
-            {latestSnapshot?.total_loans ?? 0}
+            {latestSnapshot?.totalLoans ?? 0}
           </p>
           <p className="text-xs text-muted">loan accounts</p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-wider">Outstanding principal</p>
           <p className="mt-1 text-2xl font-bold text-navy-900">
-            {formatNaira(latestSnapshot?.outstanding_principal_kobo ?? 0)}
+            {formatNairaFromKobo(latestSnapshot?.outstandingPrincipalKobo ?? 0)}
           </p>
           <p className="text-xs text-muted">as at latest snapshot</p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-wider">PAR 90+</p>
           <p className="mt-1 text-2xl font-bold text-navy-900">
-            {formatNaira(latestSnapshot?.par_90_kobo ?? 0)}
+            {formatNairaFromKobo(latestSnapshot?.par90Kobo ?? 0)}
           </p>
           <p className="text-xs text-muted">portfolio at risk</p>
         </div>
@@ -214,7 +245,7 @@ export default function CollectionsEODPage() {
                 exceptions.map((e) => (
                   <tr key={e.id} className="border-b border-slate-100">
                     <td className="p-3 text-xs font-mono text-navy-900">
-                      {e.exception_type}
+                      {e.exceptionType}
                     </td>
                     <td className="p-3 text-xs">
                       <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${SEVERITY_COLOURS[e.severity] ?? 'bg-slate-100 text-slate-600'}`}>
@@ -223,7 +254,7 @@ export default function CollectionsEODPage() {
                     </td>
                     <td className="p-3 text-xs text-ink">{e.description}</td>
                     <td className="p-3 text-right font-mono text-xs text-ink">
-                      {formatNaira(e.amount_kobo)}
+                      {formatNairaFromKobo(e.amountKobo)}
                     </td>
                     <td className="p-3 text-xs text-ink">
                       <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
@@ -237,7 +268,7 @@ export default function CollectionsEODPage() {
                       </span>
                     </td>
                     <td className="p-3 text-xs font-mono text-ink">
-                      {formatDate(e.created_at)}
+                      {formatDate(e.createdAt)}
                     </td>
                   </tr>
                 ))
@@ -276,25 +307,25 @@ export default function CollectionsEODPage() {
                 snapshots.map((s) => (
                   <tr key={s.id} className="border-b border-slate-100">
                     <td className="p-3 font-mono text-xs text-navy-900">
-                      {formatDate(s.snapshot_date)}
+                      {formatDate(s.snapshotDate)}
                     </td>
                     <td className="p-3 text-right font-mono text-xs text-ink">
-                      {s.total_loans}
+                      {s.totalLoans}
                     </td>
                     <td className="p-3 text-right font-mono text-xs text-ink">
-                      {formatNaira(s.outstanding_principal_kobo)}
+                      {formatNairaFromKobo(s.outstandingPrincipalKobo)}
                     </td>
                     <td className="p-3 text-right font-mono text-xs text-ink">
-                      {formatNaira(s.par_30_kobo)}
+                      {formatNairaFromKobo(s.par30Kobo)}
                     </td>
                     <td className="p-3 text-right font-mono text-xs text-ink">
-                      {formatNaira(s.par_60_kobo)}
+                      {formatNairaFromKobo(s.par60Kobo)}
                     </td>
                     <td className="p-3 text-right font-mono text-xs text-ink">
-                      {formatNaira(s.par_90_kobo)}
+                      {formatNairaFromKobo(s.par90Kobo)}
                     </td>
                     <td className="p-3 text-xs font-mono text-ink">
-                      {formatDate(s.created_at)}
+                      {formatDate(s.createdAt)}
                     </td>
                   </tr>
                 ))
@@ -332,7 +363,7 @@ export default function CollectionsEODPage() {
                 processingLogs.map((l) => (
                   <tr key={l.id} className="border-b border-slate-100">
                     <td className="p-3 font-mono text-xs text-navy-900">
-                      {formatDate(l.processing_date)}
+                      {formatDate(l.processingDate)}
                     </td>
                     <td className="p-3 text-xs text-ink">
                       <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
@@ -346,16 +377,16 @@ export default function CollectionsEODPage() {
                       </span>
                     </td>
                     <td className="p-3 text-right font-mono text-xs text-ink">
-                      {l.records_processed}
+                      {l.recordsProcessed}
                     </td>
                     <td className="p-3 text-xs font-mono text-ink">
-                      {formatDate(l.started_at)}
+                      {formatDate(l.startedAt)}
                     </td>
                     <td className="p-3 text-xs font-mono text-ink">
-                      {formatDate(l.completed_at)}
+                      {formatDate(l.completedAt)}
                     </td>
                     <td className="p-3 text-right text-xs text-muted">
-                      {l.error_message ?? '—'}
+                      {l.errorMessage ?? '—'}
                     </td>
                   </tr>
                 ))

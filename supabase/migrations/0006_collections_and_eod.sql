@@ -625,7 +625,7 @@ begin
       select rs.due_date
       from public.repayment_schedule rs
       where rs.loan_account_id = la.id
-        and rs.amount_paid < rs.amount_due
+        and rs.amount_paid_kobo < rs.amount_due_kobo
         and rs.due_date <= p_processing_date
       order by rs.due_date asc
       limit 1
@@ -682,7 +682,7 @@ begin
       select rs.due_date
       from public.repayment_schedule rs
       where rs.loan_account_id = la.id
-        and rs.amount_paid < rs.amount_due
+        and rs.amount_paid_kobo < rs.amount_due_kobo
         and rs.due_date <= p_processing_date
       order by rs.due_date asc
       limit 1

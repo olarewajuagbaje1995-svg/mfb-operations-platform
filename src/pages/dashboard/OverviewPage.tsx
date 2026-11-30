@@ -5,6 +5,7 @@ import { getDashboardMetrics } from '@/services/staffApi'
 import { Spinner, Alert } from '@/components/feedback'
 import { formatNaira, formatDate } from '@/utils/format'
 import { StatusBadge } from '@/components/StatusBadge'
+import SectionGuide from '@/components/SectionGuide'
 import { CheckCircle2, Clock, AlertCircle, FileText, ArrowRight, TrendingUp, ShieldCheck, Activity } from 'lucide-react'
 import type { ApplicationStatus } from '@/types/status'
 
@@ -49,6 +50,22 @@ export default function OverviewPage() {
           </Link>
         </div>
       </div>
+
+      <SectionGuide
+        sections={[
+          {
+            title: 'Overview — Operational Command Center',
+            description:
+              'Real-time performance summary and active portfolio metrics for the selected organisation.',
+            items: [
+              'KPI cards show active loan volume, today’s disbursed volume, pending approvals and unresolved complaints for your organisation.',
+              'Pipeline Exposure rolls up all applications currently in KYC review, credit scoring or awaiting executive sign-off.',
+              'Recent Loan Submissions lists the latest applications with reference, requested amount and status — click a row to open its detail page.',
+              'Quick Navigation: Loan Pipeline (application management) and Manage Complaints (support tickets).',
+            ],
+          },
+        ]}
+      />
 
       {/* Top Metrics Grid */}
       <div className="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">

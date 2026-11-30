@@ -3,6 +3,7 @@ import { useAuth } from '@/features/auth/useAuth'
 import { getAuditLogs } from '@/services/staffApi'
 import { Spinner, Alert, EmptyState } from '@/components/feedback'
 import { formatDate } from '@/utils/format'
+import SectionGuide from '@/components/SectionGuide'
 import { ShieldCheck, History } from 'lucide-react'
 
 export default function AuditLogsPage() {
@@ -44,6 +45,23 @@ export default function AuditLogsPage() {
           <p className="text-sm text-muted">Immutable history of system status transitions and application activity.</p>
         </div>
       </div>
+
+      <SectionGuide
+        sections={[
+          {
+            title: 'Audit Trail & Compliance — System Activity',
+            description:
+              'Immutable history of system status transitions and application activity for compliance and audit.',
+            items: [
+              'Every status transition on a loan application is recorded as an immutable trace (from → to, reason, timestamp).',
+              'Traces link to the parent loan application (reference + applicant name) for quick navigation.',
+              'Read-only for most staff; auditors, compliance officers, branch managers and MFB admins can view.',
+              'Use this trail to investigate how and when an application moved between KYC review, credit assessment, approval and disbursement.',
+              'All writes are captured in audit_trail with organisation scoping for RLS isolation.',
+            ],
+          },
+        ]}
+      />
 
       <div className="rounded-lg border border-line bg-white shadow-sm overflow-hidden">
         <div className="border-b border-line bg-slate-50 p-4 flex items-center gap-2">

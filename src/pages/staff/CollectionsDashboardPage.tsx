@@ -5,15 +5,18 @@
 // All monetary amounts are integer kobo. Data is fetched server-side via RLS
 // protected tables; writes go through validated Supabase RPCs.
 import { useEffect, useState, useCallback } from 'react'
+import { useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '@/features/auth/useAuth'
 import {
   createCollectionsAssignment,
   fetchCollectionsAssignments,
+  fetchCollectionsLoanAccounts,
   fetchDpdBucketSummary,
   recordCollectionsLog,
   createPromiseToPay,
   fetchCollectionsLogs,
   type CollectionsAssignment,
+  type CollectionsLoanAccount,
   type DpdBucketSummary,
   type CreateCollectionsAssignmentParams,
   type RecordCollectionsLogParams,
@@ -21,7 +24,12 @@ import {
 } from '@/services/collections/collectionsService'
 import { Alert } from '@/components/feedback'
 import { Button } from '@/components/Button'
-import { formatNaira, formatDate } from '@/utils/format'
+import {
+  formatNairaFromKobo,
+  formatOfficerName,
+  formatDate,
+} from '@/utils/format'
+import SectionGuide from '@/components/SectionGuide'
 
 const BUCKETS: { key: string; label: string; colour: string }[] = [
   { key: 'current', label: 'Current', colour: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
@@ -58,8 +66,10 @@ type ActiveModal = 'none' | 'assign' | 'recovery' | 'ptp'
 export default function CollectionsDashboardPage() {
   const { activeOrg, user } = useAuth()
   const orgId = activeOrg?.orgId ?? null
+  const navigate = useNavigate()
 
   const [assignments, setAssignments] = useState<CollectionsAssignment[]>([])
+  const [loanAccounts, setLoanAccounts] = useState<CollectionsLoanAccount[]>([])
   const [bucketSummary, setBucketSummary] = useState<DpdBucketSummary[]>([])
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -91,12 +101,14 @@ export default function CollectionsDashboardPage() {
     setLoading(true)
     setError(null)
     try {
-      const [as, bs] = await Promise.all([
+      const [as, bs, la] = await Promise.all([
         fetchCollectionsAssignments(orgId),
         fetchDpdBucketSummary(orgId),
+        fetchCollectionsLoanAccounts(orgId),
       ])
       setAssignments(as)
       setBucketSummary(bs)
+      setLoanAccounts(la)
     } catch (err: any) {
       setError(err.message || 'Failed to load collections data.')
     } finally {
@@ -120,6 +132,22 @@ export default function CollectionsDashboardPage() {
     return () => window.removeEventListener('keydown', handleKeydown)
   }, [modal])
 
+  // Resolve a loan account's display details (real loan ref, borrower name,
+  // Naira outstanding balance) for an assignment's application id.
+  const loanByApplicationId = new Map(
+    loanAccounts.map((a) => [a.applicationId, a]).filter(([, a]) => a != null),
+  )
+
+  function assignmentDisplay(a: CollectionsAssignment) {
+    const loan = a.loanApplicationId ? loanByApplicationId.get(a.loanApplicationId) : undefined
+    return {
+      loanRef: loan?.loanRef ?? a.loanApplicationId ?? '—',
+      borrowerName: loan?.borrowerName ?? '—',
+      outstandingKobo: loan?.outstandingKobo ?? 0,
+      officerName: formatOfficerName(a.assignedTo, user),
+    }
+  }
+
   const filtered = assignments.filter((a) => {
     if (filterStatus !== 'all' && a.status !== filterStatus) return false
     if (filterPriority !== 'all' && a.priority !== filterPriority) return false
@@ -128,8 +156,8 @@ export default function CollectionsDashboardPage() {
   })
 
   const totalLoans = bucketSummary.reduce((s, b) => s + b.loanCount, 0)
-  const totalOutstanding = assignments.reduce(
-    (s, a) => s + 0, // outstanding principal lives on loan_accounts; shown per-bucket only
+  const totalOutstandingKobo = filtered.reduce(
+    (s, a) => s + assignmentDisplay(a).outstandingKobo,
     0,
   )
 
@@ -152,14 +180,14 @@ export default function CollectionsDashboardPage() {
     e.preventDefault()
     if (!orgId || !user) return
     const form = e.currentTarget as HTMLFormElement
-    const loanAppId = (form.elements.namedItem('loanApplicationId') as HTMLInputElement).value
+    const loanApplicationId = (form.elements.namedItem('loanApplicationId') as HTMLSelectElement).value
     const priority = (form.elements.namedItem('priority') as HTMLSelectElement).value
     const dueDate = (form.elements.namedItem('dueDate') as HTMLInputElement).value
     const dpdBucket = (form.elements.namedItem('dpdBucket') as HTMLSelectElement).value
 
     const params: CreateCollectionsAssignmentParams = {
       orgId,
-      loanApplicationId: loanAppId || null,
+      loanApplicationId: loanApplicationId || null,
       assignedTo: user.id,
       assignedBy: user.id,
       priority: priority as any,
@@ -247,12 +275,40 @@ export default function CollectionsDashboardPage() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-navy-900">Collections &amp; EOD</h1>
-        <p className="mt-1 text-sm text-muted">
-          DPD buckets, recovery activity and Promise-to-Pay tracking. Amounts in kobo.
-        </p>
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-bold text-navy-900">Collections &amp; EOD</h1>
+          <p className="mt-1 text-sm text-muted">
+            DPD buckets, recovery activity and Promise-to-Pay tracking. Amounts in
+            Naira (stored as integer kobo).
+          </p>
+        </div>
+        <div className="flex items-end gap-2">
+          <Link
+            to="/staff/collections/eod"
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-semibold text-navy-900 focus:outline-none focus:border-brand-600"
+          >
+            Open EOD Processing →
+          </Link>
+        </div>
       </div>
+
+      <SectionGuide
+        sections={[
+          {
+            title: 'Collections & EOD — Recoveries Workspace',
+            description:
+              'DPD buckets, recovery activity and Promise-to-Pay tracking for delinquent loans.',
+            items: [
+              'Bucket cards show how many assigned accounts fall into Current, 1–30, 31–60, 61–90 or 90+ days overdue.',
+              'Each assignment shows the real loan ref, borrower name, outstanding balance in Naira, DPD bucket, officer and due date.',
+              'Assign officer: pick an active loan account (dropdown) — the linked application becomes the assignment reference; the current user is the officer.',
+              'Record recovery logs (channel, outcome, next/follow-up dates) and create Promise-to-Pay commitments per assignment.',
+              'Open EOD Processing → runs end-of-day aggregation and produces daily portfolio snapshots.',
+            ],
+          },
+        ]}
+      />
 
       {error && <Alert tone="error">{error}</Alert>}
 
@@ -273,6 +329,11 @@ export default function CollectionsDashboardPage() {
           <p className="text-xs font-semibold uppercase tracking-wider">Total assigned</p>
           <p className="mt-1 text-2xl font-bold text-navy-900">{totalLoans}</p>
           <p className="text-xs text-muted">active assignments</p>
+        </div>
+        <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
+          <p className="text-xs font-semibold uppercase tracking-wider">Total outstanding</p>
+          <p className="mt-1 text-2xl font-bold text-navy-900">{formatNairaFromKobo(totalOutstandingKobo)}</p>
+          <p className="text-xs text-muted">across assigned loans</p>
         </div>
       </section>
 
@@ -333,9 +394,10 @@ export default function CollectionsDashboardPage() {
             <thead>
               <tr className="border-b border-slate-200 text-left text-xs font-semibold text-slate-600">
                 <th className="p-3">Reference</th>
-                <th className="p-3">Officer</th>
-                <th className="p-3">Priority</th>
+                <th className="p-3">Borrower</th>
+                <th className="p-3">Outstanding</th>
                 <th className="p-3">DPD bucket</th>
+                <th className="p-3">Officer</th>
                 <th className="p-3">Due date</th>
                 <th className="p-3">Status</th>
                 <th className="p-3 text-right">Actions</th>
@@ -344,39 +406,33 @@ export default function CollectionsDashboardPage() {
             <tbody>
               {filtered.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="p-4 text-center text-muted">
+                  <td colSpan={8} className="p-4 text-center text-muted">
                     No collections assignments found.
                   </td>
                 </tr>
               ) : (
                 filtered.map((a) => {
+                  const { loanRef, borrowerName, outstandingKobo, officerName } = assignmentDisplay(a)
                   const bucket = BUCKETS.find((b) => b.key === a.dpdBucket)
                   return (
                     <tr key={a.id} className="border-b border-slate-100">
                       <td className="p-3 font-mono text-xs text-navy-900">
-                        {a.loanApplicationId ?? '—'}
+                        {loanRef}
                       </td>
-                      <td className="p-3 text-xs text-ink">{a.assignedTo}</td>
-                      <td className="p-3 text-xs text-ink">
-                        <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
-                          a.priority === 'high'
-                            ? 'bg-red-100 text-red-800'
-                            : a.priority === 'medium'
-                            ? 'bg-amber-100 text-amber-800'
-                            : 'bg-slate-100 text-slate-600'
-                        }`}>
-                          {a.priority}
-                        </span>
+                      <td className="p-3 text-xs text-ink">{borrowerName}</td>
+                      <td className="p-3 text-xs font-mono text-ink">
+                        {formatNairaFromKobo(outstandingKobo)}
                       </td>
                       <td className="p-3 text-xs text-ink">
                         {bucket ? (
-                          <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium border ${bucket.colour.replace('bg-', 'bg-').replace('text-', 'text-')}`}>
+                          <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium border ${b.colour}`}>
                             {bucket.label}
                           </span>
                         ) : (
                           <span className="text-slate-400">—</span>
                         )}
                       </td>
+                      <td className="p-3 text-xs text-ink">{officerName}</td>
                       <td className="p-3 text-xs font-mono text-ink">
                         {formatDate(a.dueDate)}
                       </td>
@@ -428,16 +484,29 @@ export default function CollectionsDashboardPage() {
               </div>
             )}
             <h2 className="text-lg font-bold text-navy-900 mb-4">Assign collections officer</h2>
+            <p className="text-xs text-muted mb-4">
+              Pick an active loan account to assign. The current user ({user?.user_metadata?.full_name || user?.email || 'you'}) is set as the officer.
+            </p>
             <form onSubmit={handleAssign} className="space-y-3">
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">
-                  Loan application reference
+                  Active loan account
                 </label>
-                <input
+                <select
                   name="loanApplicationId"
                   className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:outline-none focus:border-brand-600"
-                  placeholder="e.g. APP-0001"
-                />
+                >
+                  <option value="">Select a loan account</option>
+                  {loanAccounts.map((la) => (
+                    <option key={la.id} value={la.applicationId ?? ''}>
+                      {la.loanRef} · {la.borrowerName || 'Borrower'} • Outstanding {formatNairaFromKobo(la.outstandingKobo)}
+                    </option>
+                  ))}
+                </select>
+                <p className="text-[10px] text-muted mt-1">
+                  The application linked to the selected loan account is used as the
+                  assignment reference.
+                </p>
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
@@ -476,9 +545,6 @@ export default function CollectionsDashboardPage() {
                   className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:outline-none focus:border-brand-600"
                 />
               </div>
-              <p className="text-xs text-muted">
-                Assigned to: {user?.id ?? '—'} (current user)
-              </p>
               <div className="flex justify-end gap-2 pt-4">
                 <Button variant="secondary" onClick={() => setModal('none')}>
                   Cancel

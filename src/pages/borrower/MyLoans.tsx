@@ -6,7 +6,7 @@
 // RLS (0008/0010) guarantees the borrower can only read rows where
 // customer_id = auth.uid() or applicant_user_id = auth.uid(). No other
 // borrower's data is ever returned.
-
+//
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '@/lib/supabase'
@@ -15,7 +15,7 @@ import { DataTable, type Column } from '@/components/DataTable'
 import { Button } from '@/components/Button'
 import { Spinner, Alert, EmptyState } from '@/components/feedback'
 import { StatusBadge } from '@/components/StatusBadge'
-import { formatNaira, formatDate } from '@/utils/format'
+import { formatNairaFromKobo, formatDate } from '@/utils/format'
 import type { ApplicationStatus } from '@/types/status'
 import { processRepayment } from '@/services/banking/processRepaymentService'
 
@@ -25,10 +25,13 @@ type LoanRow = {
   reference: string
   status: string
   product_id: string | null
-  amount: number | null
+  productName: string | null
+  amount: number | null          // kobo
   amount_label: string
-  paid: number | null
+  paid: number | null            // kobo
+  disbursedAt: string | null
   created_at: string | null
+  applicationId: string | null   // link to a loan application, when known
 }
 
 export default function MyLoans() {
@@ -38,7 +41,7 @@ export default function MyLoans() {
   const navigate = useNavigate()
   const auth = useAuth()
 
-  // Borrower / loan details card state (Module 3).
+  // Borrower / loan details card (Module 3).
   const [customer, setCustomer] = useState<{
     id: string
     email: string
@@ -55,6 +58,7 @@ export default function MyLoans() {
     loan_ref: string
     status: string
     product_id: string | null
+    productName: string | null
     amount_outstanding_kobo: number | null
     total_paid_kobo: number | null
     disbursed_at: string | null
@@ -80,54 +84,117 @@ export default function MyLoans() {
         return
       }
 
-      const [accountsRes, applicationsRes, customerRes] = await Promise.all([
+      // loan_products is publicly readable (baseline select policy); borrowers
+      // may not be able to join it through loan_accounts under RLS, so fetch it
+      // separately and map product names in JavaScript.
+      const [accountsRes, applicationsRes, customerRes, productsRes] = await Promise.all([
         supabase.from('loan_accounts').select('*').eq('customer_id', userId),
         supabase
           .from('loan_applications')
           .select('*')
           .or(`customer_id.eq.${userId},applicant_user_id.eq.${userId}`),
         supabase.from('customers').select('*').eq('id', userId).maybeSingle(),
+        supabase.from('loan_products').select('id, name'),
       ])
 
       if (accountsRes.error) throw accountsRes.error
       if (applicationsRes.error) throw applicationsRes.error
       if (customerRes.error) throw customerRes.error
+      if (productsRes.error) throw productsRes.error
 
       const accounts = accountsRes.data ?? []
       const applications = applicationsRes.data ?? []
+      const customerData = customerRes.data ?? null
+      const productNameById = new Map((productsRes.data ?? []).map((p) => [p.id, p.name]))
 
-      const rows: LoanRow[] = [
-        ...accounts.map((a) => ({
+      const productName = (product_id: string | null) =>
+        product_id ? productNameById.get(product_id) ?? null : null
+
+      // Index applications by id and by reference so we can dedupe loan
+      // accounts that already have a matching loan application: a borrower
+      // with a disbursed loan sees ONE unified row (application + account),
+      // not a duplicate application row alongside it.
+      const appById = new Map(applications.map((a) => [a.id, a]))
+      const appByRef = new Map(
+        applications.filter((a) => a.reference).map((a) => [a.reference, a]),
+      )
+
+      const rows: LoanRow[] = []
+      const seen = new Set<string>()
+
+      for (const a of accounts) {
+        const linkedApp =
+          (a.application_id && appById.get(a.application_id)) ||
+          (a.loan_ref && appByRef.get(a.loan_ref))
+        const key = linkedApp ? `app:${linkedApp.id}` : `account:${a.id}`
+        if (seen.has(key)) continue
+        seen.add(key)
+
+        const outstanding = a.amount_outstanding_kobo ?? null
+        const totalPaid = a.total_paid_kobo ?? null
+        const disbursedAt = a.disbursed_at || a.disbursed_on || null
+
+        rows.push({
           id: a.id,
-          source: 'loan_account' as const,
+          source: 'loan_account',
           reference: a.loan_ref ?? a.id,
           status: a.status,
           product_id: a.product_id ?? null,
-          amount: a.amount_outstanding_kobo ?? null,
+          productName: productName(a.product_id ?? null),
+          amount: outstanding,
           amount_label: 'Outstanding Balance',
-          paid: a.total_paid_kobo ?? null,
+          paid: totalPaid,
+          disbursedAt,
           created_at: a.created_at ?? null,
-        })),
-        ...applications.map((app) => ({
+          applicationId: linkedApp?.id ?? null,
+        })
+      }
+
+      for (const app of applications) {
+        if (seen.has(`app:${app.id}`)) continue
+        seen.add(`app:${app.id}`)
+
+        rows.push({
           id: app.id,
-          source: 'loan_application' as const,
+          source: 'loan_application',
           reference: app.reference ?? app.id,
           status: app.status,
           product_id: app.product_id ?? null,
-          amount: Number(app.requested_amount) || null,
+          productName: productName(app.product_id ?? null),
+          amount: Number(app.requested_amount) ? Number(app.requested_amount) * 100 : null,
           amount_label: 'Requested Amount',
           paid: null,
+          disbursedAt: null,
           created_at: app.created_at ?? null,
-        })),
-      ]
+          applicationId: app.id,
+        })
+      }
 
+      // Active loan = most recent non-closed, non-failed account.
       const active = accounts
         .filter((a) => a.status !== 'closed' && a.status !== 'failed')
-        .sort((a, b) => new Date(b.created_at ?? 0).getTime() - new Date(a.created_at ?? 0).getTime())[0]
+        .sort(
+          (a, b) =>
+            new Date(b.created_at ?? 0).getTime() - new Date(a.created_at ?? 0).getTime(),
+        )[0]
 
       setLoans(rows)
-      setCustomer(customerRes.data ?? null)
-      setActiveLoan(active ?? null)
+      setCustomer(customerData ?? null)
+      setActiveLoan(
+        active
+          ? {
+              id: active.id,
+              loan_ref: active.loan_ref,
+              status: active.status,
+              product_id: active.product_id ?? null,
+              productName: productName(active.product_id ?? null),
+              amount_outstanding_kobo: active.amount_outstanding_kobo ?? null,
+              total_paid_kobo: active.total_paid_kobo ?? null,
+              disbursed_at: active.disbursed_at || active.disbursed_on || null,
+              created_at: active.created_at ?? null,
+            }
+          : null,
+      )
     } catch (err: any) {
       setError(err.message || 'Failed to load your loans and applications.')
     } finally {
@@ -209,7 +276,9 @@ export default function MyLoans() {
     {
       key: 'product',
       header: 'Product',
-      render: (r) => <span className="text-muted">{r.product_id || '—'}</span>,
+      render: (r) => (
+        <span className="text-muted">{r.productName || r.product_id || '—'}</span>
+      ),
     },
     {
       key: 'amount',
@@ -218,8 +287,15 @@ export default function MyLoans() {
         r.amount == null ? (
           <span className="text-muted">—</span>
         ) : (
-          <span className="font-semibold text-navy-900">{formatNaira(r.amount)}</span>
+          <span className="font-semibold text-navy-900">{formatNairaFromKobo(r.amount)}</span>
         ),
+    },
+    {
+      key: 'disbursed',
+      header: 'Disbursed At',
+      render: (r) => (
+        <span className="text-muted font-mono text-xs">{r.disbursedAt ? formatDate(r.disbursedAt) : '—'}</span>
+      ),
     },
     {
       key: 'paid',
@@ -228,7 +304,7 @@ export default function MyLoans() {
         r.paid == null ? (
           <span className="text-muted">—</span>
         ) : (
-          <span className="text-muted">{formatNaira(r.paid)}</span>
+          <span className="text-muted">{formatNairaFromKobo(r.paid)}</span>
         ),
     },
     {
@@ -316,16 +392,16 @@ export default function MyLoans() {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div className="rounded-lg bg-white p-3">
                   <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">Outstanding</span>
-                  <p className="mt-0.5 font-mono font-bold text-red-700">{outstanding != null ? formatNaira(outstanding) : '—'}</p>
+                  <p className="mt-0.5 font-mono font-bold text-red-700">{outstanding != null ? formatNairaFromKobo(outstanding) : '—'}</p>
                 </div>
                 <div className="rounded-lg bg-white p-3">
                   <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">Total Paid</span>
-                  <p className="mt-0.5 font-mono font-bold text-[#166534]">{totalPaid != null ? formatNaira(totalPaid) : '—'}</p>
+                  <p className="mt-0.5 font-mono font-bold text-[#166534]">{totalPaid != null ? formatNairaFromKobo(totalPaid) : '—'}</p>
                 </div>
                 <div className="rounded-lg bg-white p-3 border border-[#0B2F5B]">
                   <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#0B2F5B]">Payout Verified</span>
                   <p className={`mt-0.5 font-mono text-xs font-bold ${customer?.payout_account_verified ? 'text-[#166534]' : 'text-[#92400E]'}`}>
-                    {customer?.payout_account_verified ? 'Yes' : 'No'}
+                    {customer?.payout_account_verified ? 'Yes (Verified)' : 'No'}
                   </p>
                 </div>
               </div>
@@ -397,7 +473,8 @@ export default function MyLoans() {
         <h1 className="text-2xl font-bold text-navy-900">My Loans &amp; Applications</h1>
         <p className="mt-1 text-sm text-muted">
           Your active and past loan accounts and applications. Rows are filtered to
-          your account only — no other borrower's data is visible here.
+          your account only — no other borrower's data is visible here. When a loan
+          account is linked to an application the two are shown as a single row.
         </p>
       </div>
 
@@ -443,7 +520,7 @@ export default function MyLoans() {
             {payNowSuccess && (
               <div className="mb-4 rounded-lg border border-[#22C55E]/30 bg-[#F0FDF4]/60 px-3 py-2 text-xs text-[#166534]">
                 {payNowSuccess.message} <br />
-                New outstanding balance: <span className="font-mono font-bold">{formatNaira(payNowSuccess.newBalanceKobo)}</span>
+                New outstanding balance: <span className="font-mono font-bold">{formatNairaFromKobo(payNowSuccess.newBalanceKobo)}</span>
               </div>
             )}
 
@@ -460,7 +537,7 @@ export default function MyLoans() {
                   className="w-full rounded-lg border border-[#DCE5F1] bg-[#F8FAFD] px-3 py-2.5 text-sm text-navy-900 focus:border-[#0B2F5B] focus:outline-none"
                 />
                 <p className="text-[10px] text-[#667085]">
-                  Outstanding balance: {outstanding != null ? formatNaira(outstanding) : '—'}
+                  Outstanding balance: {outstanding != null ? formatNairaFromKobo(outstanding) : '—'}
                 </p>
                 <Button
                   type="button"
