@@ -70,13 +70,13 @@ async function testModeFallback(
   // Idempotency: a repayment with this key was already recorded.
   const { data: existing } = await supabase
     .from('repayments')
-    .select('id, repayment_ref, amount, status, created_at')
+    .select('id, repayment_ref, amount, amount_kobo, status, created_at')
     .eq('idempotency_key', key)
     .maybeSingle()
   if (existing) {
     return {
       loanAccountId,
-      amountKobo: Number(existing.amount),
+      amountKobo: Number(existing.amount_kobo ?? Math.round(Number(existing.amount ?? 0) * 100)),
       reference: existing.repayment_ref ?? reference,
       idempotencyKey: key,
       provider: 'test_mode',
@@ -86,9 +86,13 @@ async function testModeFallback(
     }
   }
 
+  // amountKobo is in kobo; repayments.amount is Naira and repayments.amount_kobo is kobo.
+  const amountNgn = amountKobo / 100
+
   // 1. Insert the repayment record. Live repayments columns:
-  //    repayment_ref, org_id, loan_account_id, payment_date, amount, method,
-  //    recorded_by, idempotency_key, note, status, created_at, updated_at.
+  //    repayment_ref, org_id, loan_account_id, payment_date, amount (Naira),
+  //    amount_kobo (kobo), method, recorded_by, idempotency_key, note, status,
+  //    created_at, updated_at.
   const { data: repayment, error: repayErr } = await supabase
     .from('repayments')
     .insert({
@@ -96,7 +100,8 @@ async function testModeFallback(
       org_id: orgId,
       loan_account_id: loanAccountId,
       payment_date: now,
-      amount: amountKobo,
+      amount: amountNgn,
+      amount_kobo: Math.round(amountNgn * 100),
       method: paymentMethod ?? 'bank_transfer',
       recorded_by: userId,
       idempotency_key: key,
