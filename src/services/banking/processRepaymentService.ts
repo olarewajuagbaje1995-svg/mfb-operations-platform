@@ -141,7 +141,7 @@ async function testModeFallback(
   instalments = (rows ?? []).map((r: any) => ({
     id: r.id,
     due: Number(r.amount_due ?? 0),
-    paid: Number(r.amount_paid ?? 0),
+    paid: Number(r.principal_paid ?? 0) + Number(r.interest_paid ?? 0) + Number(r.fee_paid ?? 0),
     principalDue: Number(r.principal_due ?? 0),
     principalPaid: Number(r.principal_paid ?? 0),
     interestDue: Number(r.interest_due ?? 0),
