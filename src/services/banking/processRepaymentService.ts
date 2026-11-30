@@ -50,7 +50,9 @@ async function testModeFallback(
   params: ProcessRepaymentParams,
   userId: string,
 ): Promise<ProcessRepaymentResult> {
-  const { loanAccountId, applicationId, amountKobo, reference, idempotencyKey, paymentMethod } = params
+  const { loanAccountId, applicationId, reference, idempotencyKey, paymentMethod } = params
+  // Normalize to whole kobo so bigint columns never receive a float.
+  const amountKobo = Math.round(params.amountKobo)
   const key = idempotencyKey ?? `repay-${reference}`
   const now = NOW()
 
@@ -100,7 +102,8 @@ async function testModeFallback(
       org_id: orgId,
       loan_account_id: loanAccountId,
       payment_date: now,
-      amount: amountNgn,
+      // amount is Naira (numeric column) — round to 2 dp to avoid float noise.
+      amount: Math.round(amountNgn * 100) / 100,
       amount_kobo: Math.round(amountNgn * 100),
       method: paymentMethod ?? 'bank_transfer',
       recorded_by: userId,
@@ -175,9 +178,9 @@ async function testModeFallback(
     const { error: updErr } = await supabase
       .from('repayment_schedule')
       .update({
-        principal_paid: inst.principalPaid + principalPay,
-        interest_paid: inst.interestPaid + interestPay,
-        fee_paid: inst.feePaid + feePay,
+        principal_paid: Math.round(inst.principalPaid + principalPay),
+        interest_paid: Math.round(inst.interestPaid + interestPay),
+        fee_paid: Math.round(inst.feePaid + feePay),
         status: newPaid >= inst.due ? 'paid' : 'partially_paid',
       })
       .eq('id', inst.id)
@@ -186,9 +189,9 @@ async function testModeFallback(
   }
 
   // 3. Update loan account totals (borrower-facing balance).
-  const paidTotal = amountKobo - remaining
-  const newOutstanding = Math.max(0, Number(account.amount_outstanding_kobo ?? 0) - paidTotal)
-  const newTotalPaid = Number(account.total_paid_kobo ?? 0) + paidTotal
+  const paidTotal = Math.round(amountKobo - remaining)
+  const newOutstanding = Math.max(0, Math.round(Number(account.amount_outstanding_kobo ?? 0) - paidTotal))
+  const newTotalPaid = Math.round(Number(account.total_paid_kobo ?? 0) + paidTotal)
   const { error: loanErr } = await supabase
     .from('loan_accounts')
     .update({
