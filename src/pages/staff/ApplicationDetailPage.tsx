@@ -1,18 +1,21 @@
 import { useEffect, useState } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useAuth } from '@/features/auth/useAuth'
-import { 
-  getApplicationDetails, 
-  addApplicationNote, 
-  transitionApplicationStatus, 
+import {
+  getApplicationDetails,
+  addApplicationNote,
+  transitionApplicationStatus,
   decideApplication,
-  simulateDisbursement
+  updateApplicationBvn,
+  updateApplicationPayoutDetails,
 } from '@/services/staffApi'
+import { disburseLoan } from '@/services/banking/disbursementPayoutService'
 import { Spinner, Alert } from '@/components/feedback'
 import { Button } from '@/components/Button'
 import { StatusBadge } from '@/components/StatusBadge'
 import { formatNaira, formatNairaFromKobo, formatDate } from '@/utils/format'
 import { checkCreditBureau, type CreditBureauResult } from '@/services/banking/checkCreditBureauService'
+import { bankDirectory, findBankByCode } from '@/services/banking/bankDirectory'
 import type { ApplicationStatus } from '@/types/status'
 
 export default function ApplicationDetailPage() {
@@ -30,6 +33,31 @@ export default function ApplicationDetailPage() {
   const [creditResult, setCreditResult] = useState<CreditBureauResult | null>(null)
   const [checkLoading, setCheckLoading] = useState(false)
   const [checkError, setCheckError] = useState<string | null>(null)
+
+  // Disbursement (loan officer payout) state
+  const [disbursementLoading, setDisbursementLoading] = useState(false)
+  const [disbursementError, setDisbursementError] = useState<string | null>(null)
+  const [disbursementResult, setDisbursementResult] = useState<{
+    mode: string
+    disbursementReference: string
+    status: string
+    amountKobo: number
+    beneficiaryBankCode: string
+    beneficiaryAccountNumber: string
+    beneficiaryAccountName: string
+    transitioned?: boolean
+    transitionError?: string
+  } | null>(null)
+
+  // Payout account correction (shown when the application has no payout account on file)
+  const [payoutBank, setPayoutBank] = useState('')
+  const [payoutAccount, setPayoutAccount] = useState('')
+  const [payoutAccountName, setPayoutAccountName] = useState('')
+  const [payoutUpdating, setPayoutUpdating] = useState(false)
+  const [payoutError, setPayoutError] = useState<string | null>(null)
+
+  // BVN input (used when the application/customer has no BVN on file yet)
+  const [bvnInput, setBvnInput] = useState('')
 
   // Custom Centered Transition Modal State
   const [transitionTarget, setTransitionTarget] = useState<string | null>(null)
@@ -105,35 +133,108 @@ export default function ApplicationDetailPage() {
     }
   }
 
-  async function handleDisburse() {
-    if (!id || !activeOrg) return
-    if (!confirm('Are you sure you want to simulate disbursement for this loan?')) return
+  async function handleDisburseLoan() {
+    if (!id || !activeOrg || !app) return
+    if (
+      !confirm(
+        'Are you sure you want to disburse this loan to the customer payout account? This cannot be undone from this screen.',
+      )
+    )
+      return
+    const accountNumber = app.payout_account_number ?? app.customers?.payout_account_number
+    const bankName = app.payout_bank_name ?? app.customers?.payout_bank_name
+    if (!bankName || !accountNumber) {
+      setDisbursementError('Payout bank account is not set. Enter the bank and account number in the Payout Account panel above, then disburse.')
+      return
+    }
+    setDisbursementLoading(true)
+    setDisbursementError(null)
+    setDisbursementResult(null)
     try {
-      setActionLoading(true)
-      await simulateDisbursement(id, activeOrg.orgId)
+      const result = await disburseLoan({
+        applicationId: app.id,
+        orgId: activeOrg.orgId,
+        amountKobo: Math.round(Number(app.requested_amount ?? 0) * 100),
+        beneficiaryBankCode: app.payout_bank_code ?? app.customers?.payout_bank_code ?? '',
+        beneficiaryAccountNumber: String(accountNumber),
+        beneficiaryAccountName: app.payout_account_name ?? app.customers?.payout_account_name ?? '',
+        idempotencyKey: `disb-${app.id}-${Date.now()}`,
+      })
+      setDisbursementResult(result)
       await loadDetails()
     } catch (err: any) {
-      alert(err.message)
+      setDisbursementError(err.message || 'Disbursement failed.')
     } finally {
-      setActionLoading(false)
+      setDisbursementLoading(false)
+    }
+  }
+
+  async function handleSavePayoutDetails(event: React.FormEvent) {
+    event.preventDefault()
+    if (!id || !activeOrg) return
+    if (!/^\d{3}$/.test(payoutBank)) {
+      setPayoutError('Please select a valid bank.')
+      return
+    }
+    if (!/^\d{10}$/.test(payoutAccount)) {
+      setPayoutError('Account number must be exactly 10 digits.')
+      return
+    }
+    if (!payoutAccountName.trim()) {
+      setPayoutError('Account name is required.')
+      return
+    }
+
+    setPayoutUpdating(true)
+    setPayoutError(null)
+    try {
+      await updateApplicationPayoutDetails(id, activeOrg.orgId, {
+        payout_bank_code: payoutBank,
+        payout_bank_name: findBankByCode(payoutBank)?.bankName ?? payoutBank,
+        payout_account_number: payoutAccount,
+        payout_account_name: payoutAccountName.trim(),
+      })
+      setPayoutBank('')
+      setPayoutAccount('')
+      setPayoutAccountName('')
+      await loadDetails()
+    } catch (err: any) {
+      setPayoutError(err.message || 'Failed to save payout details.')
+    } finally {
+      setPayoutUpdating(false)
     }
   }
 
   // Run a credit bureau & external debt check for this application (Module 4).
   // amount fields on loan_applications are in Naira; the service expects kobo.
-  async function handleRunCreditCheck() {
+  // Defaults to test/sandbox mode (VITE_CREDIT_MODE ?? 'test') — ₦0 cost, no
+  // external API key required. Falls back gracefully when the Edge Function is
+  // absent or unreachable.
+  async function handleRunBvnCheck() {
     if (!id || !activeOrg || !app) return
-    if (!app.bvn) {
-      setCheckError('No BVN on file for this applicant — a credit bureau check requires a BVN.')
+    const bvn = (bvnInput || app.bvn || '').trim()
+    if (!/^\d{11}$/.test(bvn)) {
+      setCheckError('Enter a valid 11-digit BVN to run the check.')
       return
     }
+
+    // Persist a newly entered BVN on the application (best effort) so it sticks
+    // for the rest of the application lifecycle.
+    if (bvn !== app.bvn) {
+      try {
+        await updateApplicationBvn(app.id, activeOrg.orgId, bvn)
+      } catch {
+        // Non-fatal: the check can still run with the entered BVN.
+      }
+    }
+
     setCheckLoading(true)
     setCheckError(null)
     try {
       const result = await checkCreditBureau({
         applicationId: app.id,
         customerId: app.customer_id ?? null,
-        bvn: app.bvn,
+        bvn,
         orgId: activeOrg.orgId,
         requestedAmountKobo: Math.round(Number(app.requested_amount ?? 0) * 100),
         requestedTermMonths: Number(app.requested_term_months ?? 12),
@@ -142,9 +243,10 @@ export default function ApplicationDetailPage() {
         payoutVerified: Boolean(app.payout_account_verified),
       })
       setCreditResult(result)
+      setBvnInput('')
       await loadDetails()
     } catch (err: any) {
-      setCheckError(err.message || 'Credit bureau check failed.')
+      setCheckError(err.message || 'Credit & BVN check failed.')
     } finally {
       setCheckLoading(false)
     }
@@ -220,10 +322,122 @@ export default function ApplicationDetailPage() {
             <Button onClick={() => setTransitionTarget('ready_for_disbursement')}>Mark Ready for Disbursement</Button>
           )}
           {app.status === 'ready_for_disbursement' && (
-            <Button variant="primary" loading={actionLoading} onClick={handleDisburse}>Simulate Disbursement</Button>
+            <Button variant="primary" loading={disbursementLoading} disabled={disbursementLoading} onClick={handleDisburseLoan}>
+              Disburse Loan
+            </Button>
           )}
         </div>
       </div>
+
+      {/* Disbursement confirmation banner (shown after a successful officer payout) */}
+      {disbursementResult && (
+        <Alert tone="success">
+          Loan disbursed to <b>{`****${String(disbursementResult.beneficiaryAccountNumber).slice(-4)}`}</b> at{' '}
+          {disbursementResult.beneficiaryBankCode} ·{' '}
+          <code className="font-mono">{disbursementResult.disbursementReference}</code> · Status:{' '}
+          <b>{disbursementResult.status}</b> ·{' '}
+          {formatNairaFromKobo(disbursementResult.amountKobo)} ({disbursementResult.mode} mode)
+          {disbursementResult.transitioned ? '' : ` · ${disbursementResult.transitionError ?? 'status update pending'}`}
+        </Alert>
+      )}
+      {disbursementError && <Alert tone="error">{disbursementError}</Alert>}
+
+      {/* Payout Account — where funds are disbursed (from loan_applications / customers) */}
+      <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-semibold text-navy-900">Payout Account</h2>
+          <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium border ${
+            app.payout_account_verified ? 'bg-emerald-100 text-emerald-800 border-emerald-200' : 'bg-amber-100 text-amber-800 border-amber-200'
+          }`}>
+            {app.payout_account_verified ? 'Verified' : 'Unverified'}
+          </span>
+        </div>
+        <p className="text-sm text-muted">
+          Funds are disbursed to this account.{' '}
+          {!app.payout_bank_name && !app.payout_account_number && !app.customers?.payout_bank_name && !app.customers?.payout_account_number
+            ? 'No payout account on file — enter one below to enable disbursement.'
+            : ''}
+        </p>
+
+        {!app.payout_bank_name || !app.payout_account_number ? (
+          <form onSubmit={handleSavePayoutDetails} className="grid grid-cols-1 sm:grid-cols-4 gap-4 pt-4">
+            {payoutError && (
+              <div className="col-span-4">
+                <Alert tone="error">{payoutError}</Alert>
+              </div>
+            )}
+            <div className="col-span-4 sm:col-span-1">
+              <label className="block text-xs font-medium text-slate-600 mb-1">Bank</label>
+              <select
+                value={payoutBank}
+                onChange={(e) => setPayoutBank(e.target.value)}
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-mono focus:outline-none focus:border-brand-600"
+              >
+                <option value="">Select bank</option>
+                {bankDirectory.map((b) => (
+                  <option key={b.bankCode} value={b.bankCode}>
+                    {b.bankName} ({b.bankCode})
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="col-span-4 sm:col-span-2">
+              <label className="block text-xs font-medium text-slate-600 mb-1">Account number (NUBAN)</label>
+              <input
+                type="tel"
+                maxLength={10}
+                value={payoutAccount}
+                onChange={(e) => setPayoutAccount(e.target.value)}
+                placeholder="0012345678"
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-mono focus:outline-none focus:border-brand-600"
+              />
+            </div>
+            <div className="col-span-4 sm:col-span-2">
+              <label className="block text-xs font-medium text-slate-600 mb-1">Account name</label>
+              <input
+                value={payoutAccountName}
+                onChange={(e) => setPayoutAccountName(e.target.value)}
+                placeholder="Adebayo Ogunlesi"
+                className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:outline-none focus:border-brand-600"
+              />
+            </div>
+            <div className="col-span-4">
+              <Button variant="primary" loading={payoutUpdating} disabled={payoutUpdating} type="submit">
+                Save payout details
+              </Button>
+            </div>
+          </form>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 text-sm">
+            <div>
+              <p className="text-xs text-muted">Bank</p>
+              <p className="font-semibold text-navy-900">
+                {app.payout_bank_name ?? app.customers?.payout_bank_name ?? '—'}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-muted">Account number</p>
+              <p className="font-mono font-semibold text-navy-900">
+                {app.payout_account_number ?? app.customers?.payout_account_number ?? '—'}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-muted">Account name</p>
+              <p className="font-semibold text-navy-900">
+                {app.payout_account_name ?? app.customers?.payout_account_name ?? '—'}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-muted">Status</p>
+              <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium border ${
+                app.payout_account_verified ? 'bg-emerald-100 text-emerald-800 border-emerald-200' : 'bg-amber-100 text-amber-800 border-amber-200'
+              }`}>
+                {app.payout_account_verified ? 'Verified' : 'Unverified — re-verify before disbursement'}
+              </span>
+            </div>
+          </div>
+        )}
+      </section>
 
       {/* Approval guardrail warning */}
       {app.underwriting_recommendation === 'decline_high_exposure' && app.credit_checked_at && (
@@ -370,91 +584,147 @@ export default function ApplicationDetailPage() {
         </div>
       </div>
 
-      {/* Credit Bureau & External Debt Intelligence Panel */}
-      {app.bvn && (
-        <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg font-semibold text-navy-900">Credit Bureau &amp; External Debt</h2>
-            <Button
-              type="button"
-              onClick={handleRunCreditCheck}
-              disabled={checkLoading || creditResult !== null}
-              loading={checkLoading}
-              className="px-3 py-1.5 text-xs"
-            >
-              {checkLoading ? 'Checking…' : creditResult ? 'Refetch' : 'Run Credit Bureau Check'}
-            </Button>
-          </div>
-          {checkError && <Alert tone="error">{checkError}</Alert>}
-          {app.credit_checked_at || creditResult ? (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-              <div>
-                <p className="text-xs text-muted">Credit Score</p>
-                <p className="font-bold text-navy-900">
-                  {creditResult?.creditScore ?? app.credit_score ?? '—'}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-muted">Risk Band</p>
-                <span
-                  className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold border ${riskBandColor(
-                    creditResult?.riskBand ?? app.credit_risk_band ?? '',
-                  )}`}
-                >
-                  {creditResult?.riskBand ?? app.credit_risk_band ?? '—'}
-                </span>
-              </div>
-              <div>
-                <p className="text-xs text-muted">Provider</p>
-                <p className="font-medium text-navy-900">
-                  {creditResult?.providerUsed ?? app.credit_provider ?? '—'}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-muted">External Active Loans</p>
-                <p className="font-semibold text-navy-900">
-                  {creditResult?.externalActiveLoans ?? app.external_active_loans ?? 0}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-muted">External Total Debt</p>
-                <p className="font-semibold text-navy-900">
-                  {formatNairaFromKobo(
-                    creditResult?.externalTotalDebtKobo ?? app.external_total_debt_kobo ?? 0,
-                  )}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-muted">External Overdue Debt</p>
-                <p className="font-semibold text-navy-900">
-                  {formatNairaFromKobo(
-                    creditResult?.externalOverdueDebtKobo ?? app.external_overdue_debt_kobo ?? 0,
-                  )}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-muted">Recent Inquiries (30d)</p>
-                <p className="font-semibold text-navy-900">
-                  {creditResult?.recentInquiries30d ?? '—'}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-muted">Underwriting Recommendation</p>
-                <p className="font-semibold text-navy-900 capitalize">
-                  {creditResult?.underwritingRecommendation ??
-                    app.underwriting_recommendation ??
-                    '—'}
-                </p>
-              </div>
-            </div>
-          ) : (
+      {/* BVN Check & Credit Bureau Panel — visible at every stage (initial review, kyc review, …) */}
+      <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <div>
+            <h2 className="text-lg font-semibold text-navy-900">BVN Check &amp; Credit Bureau</h2>
             <p className="text-xs text-muted">
-              No credit bureau check has been run for this application. Run a check to view external
-              debt exposure and the underwriting recommendation.
+              Run a ₦0 sandbox credit &amp; BVN check — no external API key required
+              ({app.bvn || bvnInput ? '' : 'enter a BVN below to run it immediately'}).
             </p>
-          )}
-        </section>
-      )}
+          </div>
+          <span className="inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium bg-emerald-50 text-emerald-700 border border-emerald-100">
+            ₦0 · sandbox test mode
+          </span>
+        </div>
+
+        {!app.bvn && !bvnInput ? (
+          <div className="space-y-3 pt-2">
+            <p className="text-xs text-muted">
+              No BVN on file for this applicant. Enter a test BVN (11 digits) to run the check now.
+            </p>
+            <div className="flex gap-2 sm:flex-col sm:gap-3">
+              <input
+                type="tel"
+                maxLength={11}
+                value={bvnInput}
+                onChange={(e) => setBvnInput(e.target.value.replace(/\D/g, ''))}
+                placeholder="22222222222"
+                className="flex-1 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-mono focus:outline-none focus:border-brand-600"
+              />
+              <Button
+                variant="primary"
+                onClick={handleRunBvnCheck}
+                disabled={checkLoading || !/^\d{11}$/.test(bvnInput)}
+                loading={checkLoading}
+              >
+                Run BVN Check
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="flex items-center gap-2 pt-2">
+              <Button
+                type="button"
+                onClick={handleRunBvnCheck}
+                disabled={checkLoading}
+                loading={checkLoading}
+                className="px-3 py-1.5 text-xs"
+              >
+                {checkLoading ? 'Checking…' : creditResult ? 'Refetch' : 'Run Credit & BVN Check'}
+              </Button>
+              {app.bvn && (
+                <span className="text-xs text-muted">
+                  BVN on file: ***{String(app.bvn).slice(-4)}
+                </span>
+              )}
+              {bvnInput && (
+                <span className="text-xs text-muted">
+                  BVN entered: ***{String(bvnInput).slice(-4)}
+                </span>
+              )}
+            </div>
+            {checkError && <Alert tone="error">{checkError}</Alert>}
+            {app.credit_checked_at || creditResult ? (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm pt-3">
+                <div>
+                  <p className="text-xs text-muted">BVN Verification Status</p>
+                  <p className="font-semibold text-navy-900">
+                    {creditResult ? 'Verified (sandbox)' : (app.credit_checked_at ? 'Verified' : 'Pending')}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted">Credit Score</p>
+                  <p className="font-bold text-navy-900">
+                    {creditResult?.creditScore ?? app.credit_score ?? '—'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted">Risk Band</p>
+                  <span
+                    className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-bold border ${riskBandColor(
+                      creditResult?.riskBand ?? app.credit_risk_band ?? '',
+                    )}`}
+                  >
+                    {creditResult?.riskBand ?? app.credit_risk_band ?? '—'}
+                  </span>
+                </div>
+                <div>
+                  <p className="text-xs text-muted">Provider</p>
+                  <p className="font-medium text-navy-900">
+                    {creditResult?.providerUsed ?? app.credit_provider ?? '—'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted">External Active Loans</p>
+                  <p className="font-semibold text-navy-900">
+                    {creditResult?.externalActiveLoans ?? app.external_active_loans ?? 0}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted">External Total Debt</p>
+                  <p className="font-semibold text-navy-900">
+                    {formatNairaFromKobo(
+                      creditResult?.externalTotalDebtKobo ?? app.external_total_debt_kobo ?? 0,
+                    )}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted">External Overdue Debt</p>
+                  <p className="font-semibold text-navy-900">
+                    {formatNairaFromKobo(
+                      creditResult?.externalOverdueDebtKobo ?? app.external_overdue_debt_kobo ?? 0,
+                    )}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted">Recent Inquiries (30d)</p>
+                  <p className="font-semibold text-navy-900">
+                    {creditResult?.recentInquiries30d ?? '—'}
+                  </p>
+                </div>
+                <div>
+                  <p className="text-xs text-muted">Underwriting Recommendation</p>
+                  <p className="font-semibold text-navy-900 capitalize">
+                    {creditResult?.underwritingRecommendation ??
+                      app.underwriting_recommendation ??
+                      '—'}
+                  </p>
+                </div>
+              </div>
+            ) : (
+              <p className="text-xs text-muted pt-3">
+                No credit bureau check has been run for this application. Run a check to view external
+                debt exposure and the underwriting recommendation.
+              </p>
+            )}
+          </>
+        )}
+      </section>
+
+      {/* CENTERED STATUS TRANSITION REASON MODAL WITH DROPDOWN */}
 
       {/* CENTERED STATUS TRANSITION REASON MODAL WITH DROPDOWN */}
       {transitionTarget && (

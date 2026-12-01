@@ -64,7 +64,7 @@ export async function getApplicationDetails(appId: string, orgId: string) {
     .select(`
       *,
       loan_products (*),
-      customers (customer_number, kyc_status),
+      customers (customer_number, kyc_status, payout_bank_code, payout_bank_name, payout_account_number, payout_account_name, payout_account_verified),
       application_documents (*),
       application_status_history (from_status, to_status, reason, created_at, changed_by),
       application_notes (body, created_at, author_id)
@@ -74,7 +74,7 @@ export async function getApplicationDetails(appId: string, orgId: string) {
     .single()
 
   if (error) throw new Error('Failed to load application details.')
-  
+
   return data
 }
 
@@ -162,6 +162,40 @@ export async function decideApplication(appId: string, orgId: string, decision: 
 
   if (error) throw new Error(error.message || `Failed to ${decision} application.`)
   return data
+}
+
+export async function updateApplicationBvn(appId: string, orgId: string, bvn: string) {
+  const { error } = await supabase
+    .from('loan_applications')
+    .update({ bvn })
+    .eq('id', appId)
+    .eq('org_id', orgId)
+
+  if (error) throw new Error(error.message || 'Failed to record BVN.')
+}
+
+export async function updateApplicationPayoutDetails(
+  appId: string,
+  orgId: string,
+  payload: {
+    payout_bank_code: string
+    payout_bank_name: string
+    payout_account_number: string
+    payout_account_name: string
+  },
+) {
+  const { error } = await supabase
+    .from('loan_applications')
+    .update({
+      ...payload,
+      // Any edit to payout details requires re-verification before disbursement.
+      payout_account_verified: false,
+      payout_verified_at: null,
+    })
+    .eq('id', appId)
+    .eq('org_id', orgId)
+
+  if (error) throw new Error(error.message || 'Failed to update payout details.')
 }
 
 export async function simulateDisbursement(appId: string, orgId: string) {

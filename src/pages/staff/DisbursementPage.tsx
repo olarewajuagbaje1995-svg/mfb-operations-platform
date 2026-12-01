@@ -17,7 +17,7 @@ import {
 import { Alert } from '@/components/feedback'
 import { Button } from '@/components/Button'
 import { formatNaira, formatDate } from '@/utils/format'
-import { isValidBankCode } from '@/services/banking/bankDirectory'
+import { isValidBankCode, findBankByCode } from '@/services/banking/bankDirectory'
 
 type Disbursement = {
   id: string
@@ -71,7 +71,10 @@ export default function DisbursementPage() {
   const [initError, setInitError] = useState<string | null>(null)
   const [applicationId, setApplicationId] = useState('')
   const [amountKobo, setAmountKobo] = useState('')
-  const [provider, setProvider] = useState('mock')
+  // Default to mock/sandbox when no external transfer API key is configured
+  // (VITE_DISBURSEMENT_MODE ?? 'test'); live providers can be selected later.
+  const DISBURSEMENT_MODE = (import.meta.env.VITE_DISBURSEMENT_MODE ?? 'test') as 'test' | 'live'
+  const [provider, setProvider] = useState(DISBURSEMENT_MODE === 'test' ? 'mock' : 'paystack')
   const [beneficiaryBank, setBeneficiaryBank] = useState('')
   const [beneficiaryAccount, setBeneficiaryAccount] = useState('')
   const [beneficiaryName, setBeneficiaryName] = useState('')
@@ -316,6 +319,7 @@ export default function DisbursementPage() {
                   <th className="p-3">Application</th>
                   <th className="p-3 text-right">Amount</th>
                   <th className="p-3">Provider</th>
+                  <th className="p-3">Payout account</th>
                   <th className="p-3">Status</th>
                   <th className="p-3 text-right">Actions</th>
                 </tr>
@@ -329,6 +333,18 @@ export default function DisbursementPage() {
                       {formatNaira(d.amount_kobo)}
                     </td>
                     <td className="p-3 text-xs text-muted">{d.provider}</td>
+                    <td className="p-3 text-xs text-ink">
+                      {d.payout_account_number ? (
+                        <>
+                          <div className="font-mono">{`****${String(d.payout_account_number).slice(-4)}`}</div>
+                          {d.payout_bank_code && (
+                            <div className="text-[10px] text-muted">{findBankByCode(d.payout_bank_code)?.bankName ?? d.payout_bank_code}</div>
+                          )}
+                        </>
+                      ) : (
+                        <span className="text-muted">Not set</span>
+                      )}
+                    </td>
                     <td className="p-3">
                       <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${STATUS_COLOURS[d.status] ?? 'bg-slate-100 text-slate-600'}`}>
                         {d.status}
