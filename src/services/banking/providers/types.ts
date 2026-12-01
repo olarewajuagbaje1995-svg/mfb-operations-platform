@@ -3,7 +3,7 @@
 // All real provider calls route through Supabase Edge Functions (server-side
 // secrets). Only the Mock/Sandbox adapter works without network access.
 
-export type ProviderName = 'paystack' | 'flutterwave' | 'monnify' | 'mock'
+export type ProviderName = 'flutterwave' | 'monnify' | 'mock'
 
 export interface BankDirectory {
   bankCode: string

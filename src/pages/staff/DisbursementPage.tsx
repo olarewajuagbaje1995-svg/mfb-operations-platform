@@ -74,7 +74,7 @@ export default function DisbursementPage() {
   // Default to mock/sandbox when no external transfer API key is configured
   // (VITE_DISBURSEMENT_MODE ?? 'test'); live providers can be selected later.
   const DISBURSEMENT_MODE = (import.meta.env.VITE_DISBURSEMENT_MODE ?? 'test') as 'test' | 'live'
-  const [provider, setProvider] = useState(DISBURSEMENT_MODE === 'test' ? 'mock' : 'paystack')
+  const [provider, setProvider] = useState(DISBURSEMENT_MODE === 'test' ? 'mock' : 'monnify')
   const [beneficiaryBank, setBeneficiaryBank] = useState('')
   const [beneficiaryAccount, setBeneficiaryAccount] = useState('')
   const [beneficiaryName, setBeneficiaryName] = useState('')
@@ -453,8 +453,6 @@ export default function DisbursementPage() {
               onChange={(e) => setProvider(e.target.value)}
             >
               <option value="mock">Mock (sandbox)</option>
-              <option value="paystack">Paystack</option>
-              <option value="flutterwave">Flutterwave</option>
               <option value="monnify">Monnify</option>
             </select>
           </div>

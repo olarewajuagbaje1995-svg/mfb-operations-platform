@@ -3,7 +3,7 @@
 // without external provider keys, with a live Edge Function path that degrades
 // gracefully when the function or its keys are absent.
 //
-// No provider secrets (PAYSTACK_SECRET_KEY, FLUTTERWAVE_SECRET_KEY, ...) ever
+// No provider secrets (MONNIFY_API_KEY, MONNIFY_SECRET_KEY, ...) ever
 // live in the frontend — those are Edge Function secrets only.
 //
 // Modes:
@@ -47,8 +47,12 @@ export interface DisburseLoanResult {
 }
 
 const DISBURSEMENT_MODE = (import.meta.env.VITE_DISBURSEMENT_MODE ?? 'test') as PayoutMode
+const DISBURSEMENT_PROVIDER = (import.meta.env.VITE_DISBURSEMENT_PROVIDER ?? '') as string
 const DISBURSEMENT_FUNCTION_URL =
   `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/disbursement-payout`
+const MONNIFY_GATEWAY_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/monnify-gateway`
+
+const USE_MONNIFY_GATEWAY = DISBURSEMENT_PROVIDER === 'monnify'
 
 function isNetworkFailure(err: unknown): boolean {
   const message = (err instanceof Error ? err.message : String(err ?? '')).toLowerCase()
@@ -150,14 +154,88 @@ async function runLiveMode(params: DisburseLoanParams): Promise<DisburseLoanResu
   }
 }
 
+/** Monnify sandbox-gateway disbursement. Falls back to simulated test mode
+ *  when the gateway is unreachable or the sandbox disbursement is pending
+ *  authorization (PENDING_AUTHORIZATION). */
+async function runMonnifyGateway(params: DisburseLoanParams, accessToken: string): Promise<DisburseLoanResult> {
+  const reference = params.idempotencyKey ?? `disb-${params.applicationId}-${Date.now()}`
+
+  try {
+    const res = await fetch(MONNIFY_GATEWAY_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        action: 'disburse',
+        amount: Math.round(params.amountKobo / 100), // Monnify v2 expects NGN in Naira
+        reference,
+        narration: `Loan payout for application ${params.applicationId}`,
+        destinationBankCode: params.beneficiaryBankCode,
+        destinationAccountNumber: params.beneficiaryAccountNumber,
+        destinationAccountName: params.beneficiaryAccountName,
+      }),
+    })
+
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { error?: string; message?: string }
+      throw new Error(err.error || err.message || `Disbursement failed (HTTP ${res.status})`)
+    }
+
+    const body = (await res.json()) as {
+      ok?: boolean
+      reference?: string
+      status?: string
+      error?: string
+    }
+
+    const status = String(body.status ?? '')
+
+    // Sandbox permission/OTP gate: the disbursement cannot proceed until
+    // authorized — fall back to simulated test mode with a clear notice.
+    if (status === 'PENDING_AUTHORIZATION' || /PENDING_AUTHORIZATION/i.test(String(body.error ?? ''))) {
+      console.warn(
+        '[disburseLoan] Monnify gateway declined the disbursement — falling back to test/sandbox mode.',
+        body.error ?? body,
+      )
+      return runTestMode(params)
+    }
+
+    // Any other gateway rejection is a hard provider error that surfaces to the officer.
+    if (!body.ok) {
+      throw new Error(body.error || 'Monnify disbursement was not accepted.')
+    }
+
+    return {
+      mode: 'live',
+      disbursementReference: body.reference ?? reference,
+      status: body.status ?? 'pending',
+      amountKobo: Math.round(params.amountKobo),
+      beneficiaryBankCode: params.beneficiaryBankCode,
+      beneficiaryAccountNumber: params.beneficiaryAccountNumber,
+      beneficiaryAccountName: params.beneficiaryAccountName,
+    }
+  } catch (err: unknown) {
+    if (isNetworkFailure(err)) {
+      console.warn('[disburseLoan] Monnify gateway unreachable — falling back to test/sandbox mode.', err)
+      return runTestMode(params)
+    }
+    throw err
+  }
+}
+
 /**
  * Disburse a loan to the customer's payout account.
  *
- * Defaults to test/sandbox mode (VITE_DISBURSEMENT_MODE ?? 'test') when no
- * external transfer API key / Edge Function is configured, so the officer
- * flow works immediately without credentials. Live mode calls the
- * disbursement-payout Edge Function and transparently falls back to test mode
- * when the function or its keys are absent.
+ * When VITE_DISBURSEMENT_PROVIDER is 'monnify', routes through the
+ * monnify-gateway Edge Function (sandbox) and transparently falls back to the
+ * simulated test mode when the gateway is unreachable or returns a
+ * PENDING_AUTHORIZATION status. Otherwise defaults to test/sandbox mode
+ * (VITE_DISBURSEMENT_MODE ?? 'test') when no external transfer API key /
+ * Edge Function is configured, so the officer flow works immediately without
+ * credentials. Live mode calls the disbursement-payout Edge Function and
+ * transparently falls back to test mode when the function or its keys are absent.
  */
 export async function disburseLoan(params: DisburseLoanParams): Promise<DisburseLoanResult> {
   const { data: { session } } = await supabase.auth.getSession()
@@ -165,6 +243,9 @@ export async function disburseLoan(params: DisburseLoanParams): Promise<Disburse
     throw new Error('Authentication required to disburse a loan — please sign in.')
   }
 
+  if (USE_MONNIFY_GATEWAY) {
+    return runMonnifyGateway(params, session.access_token)
+  }
   if (DISBURSEMENT_MODE === 'live') {
     return runLiveMode(params)
   }

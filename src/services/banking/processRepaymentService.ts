@@ -40,7 +40,42 @@ export interface ProcessRepaymentResult {
   message: string
 }
 
+export interface InitRepaymentParams {
+  amountKobo: number
+  customerEmail: string
+  customerName: string
+  paymentReference: string
+  paymentDescription?: string
+}
+
+export interface InitRepaymentResult {
+  ok: boolean
+  provider: string
+  mode: string
+  action: string
+  paymentReference: string
+  checkoutUrl: string | null
+  raw?: unknown
+}
+
+export interface VerifyRepaymentParams {
+  transactionReference: string
+}
+
+export interface VerifyRepaymentResult {
+  ok: boolean
+  provider: string
+  mode: string
+  action: string
+  transactionReference: string
+  status: string | null
+  amount: number | null
+  raw?: unknown
+}
+
 const NOW = () => new Date().toISOString()
+
+const MONNIFY_GATEWAY_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/monnify-gateway`
 
 function isNetworkFailure(err: any): boolean {
   const message = (err?.message ?? String(err ?? '')).toLowerCase()
@@ -276,4 +311,72 @@ export async function processRepayment(
     }
     throw err
   }
+}
+
+/**
+ * Initialize a Monnify payment transaction for a borrower repayment.
+ * Returns a checkout URL that the borrower should be redirected to complete payment.
+ */
+export async function initRepayment(
+  params: InitRepaymentParams,
+): Promise<InitRepaymentResult> {
+  const { data: { session } } = await supabase.auth.getSession()
+  if (!session?.access_token) {
+    throw new Error('Authentication required to initialize repayment.')
+  }
+
+  const res = await fetch(MONNIFY_GATEWAY_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${session.access_token}`,
+    },
+    body: JSON.stringify({
+      action: 'init_repayment',
+      amount: Math.round(params.amountKobo / 100), // kobo → Naira
+      customer_email: params.customerEmail,
+      customer_name: params.customerName,
+      payment_reference: params.paymentReference,
+      payment_description: params.paymentDescription ?? `Loan repayment ${params.paymentReference}`,
+    }),
+  })
+
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string; message?: string }
+    throw new Error(err.error || err.message || `Init repayment failed (HTTP ${res.status})`)
+  }
+
+  return (await res.json()) as InitRepaymentResult
+}
+
+/**
+ * Verify a Monnify payment transaction after the borrower has completed payment.
+ * Reads the transaction status from Monnify's /api/v2/transactions/{reference}.
+ */
+export async function verifyRepayment(
+  params: VerifyRepaymentParams,
+): Promise<VerifyRepaymentResult> {
+  const { data: { session } } = await supabase.auth.getSession()
+  if (!session?.access_token) {
+    throw new Error('Authentication required to verify repayment.')
+  }
+
+  const res = await fetch(MONNIFY_GATEWAY_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${session.access_token}`,
+    },
+    body: JSON.stringify({
+      action: 'verify_repayment',
+      transaction_reference: params.transactionReference,
+    }),
+  })
+
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string; message?: string }
+    throw new Error(err.error || err.message || `Verify repayment failed (HTTP ${res.status})`)
+  }
+
+  return (await res.json()) as VerifyRepaymentResult
 }

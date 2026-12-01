@@ -17,7 +17,7 @@ import { Spinner, Alert, EmptyState } from '@/components/feedback'
 import { StatusBadge } from '@/components/StatusBadge'
 import { formatNairaFromKobo, formatDate } from '@/utils/format'
 import type { ApplicationStatus } from '@/types/status'
-import { processRepayment } from '@/services/banking/processRepaymentService'
+import { processRepayment, initRepayment, verifyRepayment } from '@/services/banking/processRepaymentService'
 
 type LoanRow = {
   id: string
@@ -40,6 +40,8 @@ export default function MyLoans() {
   const [error, setError] = useState<string | null>(null)
   const navigate = useNavigate()
   const auth = useAuth()
+
+  const PAYMENT_PROVIDER = (import.meta.env.VITE_PAYMENT_PROVIDER ?? '') as string
 
   // Borrower / loan details card (Module 3).
   const [customer, setCustomer] = useState<{
@@ -71,6 +73,9 @@ export default function MyLoans() {
   const [payNowProcessing, setPayNowProcessing] = useState(false)
   const [payNowError, setPayNowError] = useState<string | null>(null)
   const [payNowSuccess, setPayNowSuccess] = useState<{ message: string; newBalanceKobo: number } | null>(null)
+  const [payNowCheckoutUrl, setPayNowCheckoutUrl] = useState<string | null>(null)
+  const [payNowPaymentReference, setPayNowPaymentReference] = useState<string | null>(null)
+  const [payNowAwaitingVerification, setPayNowAwaitingVerification] = useState(false)
 
   async function reload() {
     try {
@@ -231,6 +236,26 @@ export default function MyLoans() {
     setPayNowSuccess(null)
 
     try {
+      if (PAYMENT_PROVIDER === 'monnify') {
+        // Monnify gateway flow: initialize transaction, show checkout URL,
+        // then verify after the borrower completes payment.
+        const customerEmail = customer?.email ?? ''
+        const customerName = customer?.full_name ?? ''
+        const initResult = await initRepayment({
+          amountKobo,
+          customerEmail,
+          customerName,
+          paymentReference: reference,
+          paymentDescription: `Loan repayment for ${activeLoan.loan_ref}`,
+        })
+
+        setPayNowPaymentReference(reference)
+        setPayNowCheckoutUrl(initResult.checkoutUrl ?? null)
+        setPayNowAwaitingVerification(true)
+        setPayNowProcessing(false)
+        return
+      }
+
       const result = await processRepayment({
         loanAccountId: activeLoan.id,
         amountKobo,
@@ -244,6 +269,49 @@ export default function MyLoans() {
       await reload()
     } catch (err: any) {
       setPayNowError(err.message || 'Repayment failed. Please try again.')
+    } finally {
+      if (!payNowAwaitingVerification) {
+        setPayNowProcessing(false)
+      }
+    }
+  }
+
+  async function handleVerifyPayment() {
+    if (!payNowPaymentReference || !activeLoan) return
+
+    setPayNowProcessing(true)
+    setPayNowError(null)
+
+    try {
+      // Step 1: Verify the transaction with Monnify gateway.
+      const verifyResult = await verifyRepayment({
+        transactionReference: payNowPaymentReference,
+      })
+
+      if (!verifyResult.ok || verifyResult.status !== 'success') {
+        setPayNowError(`Payment verification failed: ${verifyResult.status ?? 'unknown status'}.`)
+        setPayNowProcessing(false)
+        return
+      }
+
+      // Step 2: Record the repayment via processRepaymentService.
+      const amountKobo = Number(payNowAmount) * 100
+      const result = await processRepayment({
+        loanAccountId: activeLoan.id,
+        amountKobo,
+        reference: payNowPaymentReference,
+        paymentMethod: 'online_provider',
+      })
+
+      setPayNowSuccess({ message: result.message, newBalanceKobo: result.newBalanceKobo })
+      setPayNowAmount('')
+      setPayNowCheckoutUrl(null)
+      setPayNowPaymentReference(null)
+      setPayNowAwaitingVerification(false)
+      // Refresh to reflect updated balance.
+      await reload()
+    } catch (err: any) {
+      setPayNowError(err.message || 'Repayment verification failed. Please try again.')
     } finally {
       setPayNowProcessing(false)
     }
@@ -436,7 +504,7 @@ export default function MyLoans() {
             </div>
             <Button
               type="button"
-              onClick={() => { setPayNowAmount(''); setPayNowError(null); setPayNowSuccess(null); setPayNowOpen(true) }}
+              onClick={() => { setPayNowAmount(''); setPayNowError(null); setPayNowSuccess(null); setPayNowCheckoutUrl(null); setPayNowPaymentReference(null); setPayNowAwaitingVerification(false); setPayNowOpen(true) }}
               className="w-full rounded-xl bg-[#FFD036] px-4 py-2.5 text-sm font-extrabold !text-[#061E45] hover:bg-[#FFE066]"
               style={{ color: '#061E45' }}
             >
@@ -499,11 +567,11 @@ export default function MyLoans() {
       ========================================= */}
       {payNowOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center">
-          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setPayNowOpen(false)} />
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => { setPayNowCheckoutUrl(null); setPayNowPaymentReference(null); setPayNowAwaitingVerification(false); setPayNowOpen(false) }} />
           <div className="relative bg-white rounded-2xl border border-[#DCE5F1] p-6 max-w-md w-full mx-4 shadow-2xl">
             <div className="flex items-center justify-between mb-4">
               <h2 className="font-heading text-lg font-extrabold text-[#061E45]">Pay Now</h2>
-              <Button type="button" variant="secondary" onClick={() => setPayNowOpen(false)} className="p-1">
+              <Button type="button" variant="secondary" onClick={() => { setPayNowCheckoutUrl(null); setPayNowPaymentReference(null); setPayNowAwaitingVerification(false); setPayNowOpen(false) }} className="p-1">
                 ✕
               </Button>
             </div>
@@ -524,7 +592,32 @@ export default function MyLoans() {
               </div>
             )}
 
-            {!payNowSuccess && (
+            {!payNowSuccess && payNowAwaitingVerification ? (
+              <div className="space-y-3">
+                <p className="text-xs text-[#475467]">
+                  Complete payment at Monnify checkout:
+                </p>
+                {payNowCheckoutUrl && (
+                  <a
+                    href={payNowCheckoutUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-sm font-semibold text-[#0B2F5B] underline break-all"
+                  >
+                    {payNowCheckoutUrl}
+                  </a>
+                )}
+                <Button
+                  type="button"
+                  onClick={handleVerifyPayment}
+                  disabled={payNowProcessing}
+                  loading={payNowProcessing}
+                  className="w-full rounded-xl bg-[#0B2F5B] px-5 py-3 text-sm font-extrabold text-white hover:bg-[#083a6e] disabled:bg-[#DCE5F1] disabled:text-[#667085]"
+                >
+                  I've Completed Payment — Verify
+                </Button>
+              </div>
+            ) : (
               <div className="space-y-3">
                 <label className="block text-xs font-extrabold uppercase tracking-wide text-[#061E45]">
                   Amount (NGN)

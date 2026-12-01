@@ -43,7 +43,7 @@ export class BankingProviderRegistry {
     this.enabled = newlyEnabled
 
     this.preferredProvider = null
-    for (const candidate of ['paystack', 'flutterwave', 'monnify', 'mock'] as ProviderName[]) {
+    for (const candidate of ['monnify', 'mock'] as ProviderName[]) {
       if (this.enabled.has(candidate)) {
         this.preferredProvider = candidate
         break

@@ -3,14 +3,12 @@
 //
 // Responsibilities:
 //   * POST /verify-bank-and-bvn — resolve a NUBAN bank account to a verified
-//     account-holder name using Monnify Account Name Enquiry (primary) with
-//     Paystack Resolve Account Number fallback.
-//   * Verify BVN-to-Account-Name Match using Monnify BVN & Account Name Match
-//     (primary) with Paystack Validate Customer fallback.
+//     account-holder name using Monnify Account Name Enquiry.
+//   * Verify BVN-to-Account-Name Match using Monnify BVN & Account Name Match.
 //   * In PAYMENT_MODE=test, runs a deterministic test-mode verification check
 //     without any network access or provider secrets.
 //
-// Provider secrets (MONNIFY_SECRET_KEY, MONNIFY_API_KEY, PAYSTACK_SECRET_KEY)
+// Provider secrets (MONNIFY_SECRET_KEY, MONNIFY_API_KEY)
 // are set as Edge Function secrets in the Supabase Dashboard and read via
 // Deno.env.get() — they never reach the frontend.
 //
@@ -26,9 +24,6 @@ const ALLOWED_ORIGINS = (Deno.env.get('ALLOWED_ORIGINS') ?? '')
 const MONNIFY_API_KEY = Deno.env.get('MONNIFY_API_KEY') ?? ''
 const MONNIFY_SECRET_KEY = Deno.env.get('MONNIFY_SECRET_KEY') ?? ''
 const MONNIFY_BASE_URL = Deno.env.get('MONNIFY_BASE_URL') ?? 'https://sandbox.monnify.com'
-
-const PAYSTACK_SECRET_KEY = Deno.env.get('PAYSTACK_SECRET_KEY') ?? ''
-const PAYSTACK_BASE_URL = Deno.env.get('PAYSTACK_BASE_URL') ?? 'https://api.paystack.co'
 
 // Test mode: when PAYMENT_MODE=test, skip all live provider calls and run a
 // deterministic verification check instead.
@@ -210,75 +205,6 @@ async function monnifyBvnMatch(
   }
 }
 
-// Paystack: GET /bank/resolve?account_number=...&bank_code=...
-async function resolvePaystackAccount(
-  fetch: typeof globalThis.fetch,
-  accountNumber: string,
-  bankCode: string,
-): Promise<{ ok: boolean; accountName?: string; bankCode?: string; reference?: string } | null> {
-  if (!PAYSTACK_SECRET_KEY) return null
-  try {
-    const res = await fetch(
-      `${PAYSTACK_BASE_URL}/bank/resolve?account_number=${encodeURIComponent(accountNumber)}&bank_code=${encodeURIComponent(bankCode)}`,
-      {
-        method: 'GET',
-        headers: {
-          Authorization: `Bearer ${PAYSTACK_SECRET_KEY}`,
-          'Content-Type': 'application/json',
-        },
-      },
-    )
-    if (!res.ok) return null
-    const body = (await res.json().catch(() => ({}))) as any
-    const data = body?.data ?? {}
-    return {
-      ok: true,
-      accountName: data.account_name ?? null,
-      bankCode: data.bank_code ?? bankCode,
-      reference: data.reference ?? null,
-    }
-  } catch {
-    return null
-  }
-}
-
-// Paystack: POST /customer/validation (type: "bank_account")
-async function paystackBvnMatch(
-  fetch: typeof globalThis.fetch,
-  bvn: string,
-  accountNumber: string,
-  bankCode: string,
-  accountName: string,
-): Promise<{ ok: boolean; matched?: boolean; reference?: string } | null> {
-  if (!PAYSTACK_SECRET_KEY) return null
-  try {
-    const res = await fetch(`${PAYSTACK_BASE_URL}/customer/validation`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${PAYSTACK_SECRET_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        type: 'bank_account',
-        bank_code: bankCode,
-        account_number: accountNumber,
-        bvn,
-        account_name: accountName,
-      }),
-    })
-    if (!res.ok) return null
-    const body = (await res.json().catch(() => ({}))) as any
-    const data = body?.data ?? {}
-    return {
-      ok: true,
-      matched: data.is_verified ?? data.matched ?? null,
-      reference: data.reference ?? null,
-    }
-  } catch {
-    return null
-  }
-}
-
 serve(async (req) => {
   // CORS preflight
   if (req.method === 'OPTIONS') {
@@ -333,21 +259,15 @@ serve(async (req) => {
   }
 
   // -----------------------------------------------------------------------
-  // Live mode: resolve account via Monnify (primary) / Paystack (fallback).
+  // Live mode: resolve account via Monnify.
   // -----------------------------------------------------------------------
   let resolved: { ok: boolean; accountName?: string; bankCode?: string; reference?: string } | null = null
   let providerUsed = ''
 
-  // Try Monnify first.
+  // Try Monnify.
   if (MONNIFY_API_KEY && MONNIFY_SECRET_KEY) {
     resolved = await resolveMonnifyAccount(globalThis.fetch, accountNumber, bankCode)
     if (resolved?.ok) providerUsed = 'monnify'
-  }
-
-  // Fallback to Paystack.
-  if (!resolved?.ok && PAYSTACK_SECRET_KEY) {
-    resolved = await resolvePaystackAccount(globalThis.fetch, accountNumber, bankCode)
-    if (resolved?.ok) providerUsed = 'paystack'
   }
 
   if (!resolved?.ok) {
@@ -370,24 +290,9 @@ serve(async (req) => {
   if (bvn) {
     bvnMasked = maskBvn(bvn)
 
-    // Try Monnify BVN & Account Name Match first.
+    // Try Monnify BVN & Account Name Match.
     if (MONNIFY_API_KEY && MONNIFY_SECRET_KEY) {
       const bvnResult = await monnifyBvnMatch(
-        globalThis.fetch,
-        bvn,
-        accountNumber,
-        bankCode,
-        accountName,
-      )
-      if (bvnResult?.ok) {
-        bvnMatch = bvnResult.matched ?? null
-        bvnReference = bvnResult.reference ?? null
-      }
-    }
-
-    // Fallback to Paystack Validate Customer.
-    if (bvnMatch === null && PAYSTACK_SECRET_KEY) {
-      const bvnResult = await paystackBvnMatch(
         globalThis.fetch,
         bvn,
         accountNumber,

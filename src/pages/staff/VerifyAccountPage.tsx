@@ -131,8 +131,6 @@ export default function VerifyAccountPage() {
               onChange={(e) => setProvider(e.target.value as ProviderName)}
             >
               <option value="mock">Mock (sandbox)</option>
-              <option value="paystack">Paystack</option>
-              <option value="flutterwave">Flutterwave</option>
               <option value="monnify">Monnify</option>
             </select>
           </div>

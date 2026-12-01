@@ -31,6 +31,11 @@ export interface VerifyBankAndBvnResult {
 
 const NOW = () => new Date().toISOString()
 
+const DISBURSEMENT_PROVIDER = (import.meta.env.VITE_DISBURSEMENT_PROVIDER ?? '') as string
+const MONNIFY_GATEWAY_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/monnify-gateway`
+
+const USE_MONNIFY_GATEWAY = DISBURSEMENT_PROVIDER === 'monnify'
+
 function isNetworkFailure(err: any): boolean {
   const message = (err?.message ?? String(err ?? '')).toLowerCase()
   return (
@@ -40,6 +45,52 @@ function isNetworkFailure(err: any): boolean {
     /unexpected end of json input/.test(message) || // HTML 404 body parsed as JSON
     /edge function/.test(message)
   )
+}
+
+/** Monnify sandbox-gateway account validation. Returns null when the gateway
+ *  is unreachable or declines the request so the caller can fall back. */
+async function runMonnifyValidateAccount(
+  params: VerifyBankAndBvnParams,
+  accessToken: string,
+): Promise<VerifyBankAndBvnResult | null> {
+  try {
+    const res = await fetch(MONNIFY_GATEWAY_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        action: 'validate_account',
+        account_number: params.accountNumber,
+        bank_code: params.bankCode,
+      }),
+    })
+
+    if (!res.ok) return null
+    const body = (await res.json().catch(() => ({}))) as {
+      ok?: boolean
+      accountName?: string
+      bankCode?: string
+      reference?: string
+      status?: string
+    }
+    if (!body.ok) return null
+
+    return {
+      accountNumber: params.accountNumber,
+      accountName: body.accountName ?? '',
+      bankCode: body.bankCode ?? params.bankCode,
+      provider: 'monnify',
+      verificationReference: body.reference ?? null,
+      status: body.status ?? 'verified',
+      bvnMatch: null,
+      bvnMasked: null,
+      borrowerName: params.borrowerName ?? null,
+    }
+  } catch {
+    return null
+  }
 }
 
 async function testModeFallback(
@@ -104,6 +155,17 @@ export async function verifyBankAndBvn(
   const { data: { session } } = await supabase.auth.getSession()
   if (!session?.access_token) {
     throw new Error('Authentication required to verify bank account — please sign in.')
+  }
+
+  // Monnify sandbox gateway: resolve the account via the monnify-gateway Edge
+  // Function and fall back to simulated test mode when it is unreachable.
+  if (USE_MONNIFY_GATEWAY) {
+    const gatewayResult = await runMonnifyValidateAccount(params, session.access_token)
+    if (gatewayResult) return gatewayResult
+    console.warn(
+      '[verifyBankAndBvn] Monnify gateway unavailable — falling back to test mode.',
+    )
+    return testModeFallback(params, session.user.id)
   }
 
   const edgeFunctionUrl =

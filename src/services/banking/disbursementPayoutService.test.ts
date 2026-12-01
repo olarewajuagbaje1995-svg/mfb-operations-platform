@@ -34,6 +34,7 @@ vi.mock('@/lib/supabase', () => ({ supabase }))
 
 const originalFetch = globalThis.fetch as typeof fetch
 const originalCreditMode = import.meta.env.VITE_DISBURSEMENT_MODE
+const originalProviderMode = import.meta.env.VITE_DISBURSEMENT_PROVIDER
 
 beforeEach(() => {
   setSession({ access_token: 'access-token-1', user: { id: 'user-1' } })
@@ -48,6 +49,7 @@ beforeEach(() => {
 afterEach(() => {
   globalThis.fetch = originalFetch
   import.meta.env.VITE_DISBURSEMENT_MODE = originalCreditMode
+  import.meta.env.VITE_DISBURSEMENT_PROVIDER = originalProviderMode
   vi.restoreAllMocks()
 })
 
@@ -116,6 +118,7 @@ describe('disburseLoan — live mode falls back to sandbox when Edge Function is
       } as Response),
     )
     import.meta.env.VITE_DISBURSEMENT_MODE = 'live'
+    import.meta.env.VITE_DISBURSEMENT_PROVIDER = ''
     vi.resetModules()
     const { disburseLoan } = await import('./disbursementPayoutService')
     const result = await disburseLoan(baseParams)
@@ -124,5 +127,90 @@ describe('disburseLoan — live mode falls back to sandbox when Edge Function is
     expect(result.status).toBe('settled')
     expect(result.disbursementReference).toBe('PAY-LIVE-1')
     expect(result.amountKobo).toBe(5000000)
+  })
+})
+
+describe('disburseLoan — Monnify gateway provider', () => {
+  it('disburses via the monnify-gateway Edge Function when provider is monnify', async () => {
+    vi.stubGlobal('fetch', async () =>
+      Promise.resolve({
+        ok: true,
+        json: async () => ({
+          ok: true,
+          provider: 'monnify',
+          mode: 'sandbox',
+          action: 'disburse',
+          reference: 'MON-REF-1',
+          status: 'success',
+          raw: {},
+        }),
+      } as Response),
+    )
+    import.meta.env.VITE_DISBURSEMENT_PROVIDER = 'monnify'
+    vi.resetModules()
+    const { disburseLoan } = await import('./disbursementPayoutService')
+    const result = await disburseLoan(baseParams)
+
+    expect(result.mode).toBe('live')
+    expect(result.status).toBe('success')
+    expect(result.disbursementReference).toBe('MON-REF-1')
+    expect(result.amountKobo).toBe(5000000)
+    expect(result.beneficiaryAccountNumber).toBe('0012345678')
+  })
+
+  it('falls back to test mode when the gateway is unreachable', async () => {
+    vi.stubGlobal('fetch', async () => {
+      throw new TypeError('Failed to fetch')
+    })
+    import.meta.env.VITE_DISBURSEMENT_PROVIDER = 'monnify'
+    vi.resetModules()
+    const { disburseLoan } = await import('./disbursementPayoutService')
+    const result = await disburseLoan(baseParams)
+
+    expect(result.mode).toBe('test')
+    expect(result.status).toBe('active_loan')
+    expect(result.disbursementReference).toBe('DISB-app-1')
+  })
+
+  it('falls back to test mode when the sandbox disbursement is pending authorization', async () => {
+    vi.stubGlobal('fetch', async () =>
+      Promise.resolve({
+        ok: true,
+        json: async () => ({
+          ok: false,
+          provider: 'monnify',
+          mode: 'sandbox',
+          action: 'disburse',
+          error: 'PENDING_AUTHORIZATION: authorize this disbursement',
+          raw: {},
+        }),
+      } as Response),
+    )
+    import.meta.env.VITE_DISBURSEMENT_PROVIDER = 'monnify'
+    vi.resetModules()
+    const { disburseLoan } = await import('./disbursementPayoutService')
+    const result = await disburseLoan(baseParams)
+
+    expect(result.mode).toBe('test')
+    expect(result.status).toBe('active_loan')
+  })
+
+  it('surfaces a hard gateway error instead of falling back', async () => {
+    vi.stubGlobal('fetch', async () =>
+      Promise.resolve({
+        ok: true,
+        json: async () => ({
+          ok: false,
+          provider: 'monnify',
+          mode: 'sandbox',
+          action: 'disburse',
+          error: 'insufficient funds',
+        }),
+      } as Response),
+    )
+    import.meta.env.VITE_DISBURSEMENT_PROVIDER = 'monnify'
+    vi.resetModules()
+    const { disburseLoan } = await import('./disbursementPayoutService')
+    await expect(disburseLoan(baseParams)).rejects.toThrow('insufficient funds')
   })
 })

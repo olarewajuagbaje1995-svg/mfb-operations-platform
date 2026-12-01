@@ -12,7 +12,7 @@
 //     RPC using the server-side service-role client (secrets never reach the
 //     frontend).
 //
-// Provider secrets (PAYSTACK_WEBHOOK_SECRET, FLUTTERWAVE_WEBHOOK_SECRET,
+// Provider secrets (FLUTTERWAVE_WEBHOOK_SECRET,
 // MONNIFY_WEBHOOK_SECRET, MOCK_WEBHOOK_SECRET) and SUPABASE_SERVICE_ROLE_KEY
 // are set as Edge Function secrets in the Supabase Dashboard — never in a
 // frontend env file.
@@ -30,7 +30,6 @@ const allowedOrigins = (Deno.env.get('ALLOWED_ORIGINS') ?? '')
 const TERMINAL_STATUSES = new Set(['settled', 'failed', 'reversed'])
 
 const WEBHOOK_SECRETS: Record<string, string> = {
-  paystack: Deno.env.get('PAYSTACK_WEBHOOK_SECRET') ?? '',
   flutterwave: Deno.env.get('FLUTTERWAVE_WEBHOOK_SECRET') ?? '',
   monnify: Deno.env.get('MONNIFY_WEBHOOK_SECRET') ?? '',
   mock: Deno.env.get('MOCK_WEBHOOK_SECRET') ?? '',
@@ -61,8 +60,7 @@ function json(data: unknown, status = 200, request?: Request): Response {
 }
 
 // Placeholder HMAC verification hook. Wire each provider's real signature
-// algorithm here (Paystack: SHA512 HMAC of raw body; Flutterwave: SHA256 hash;
-// Monnify: signature header). Return true when the signature is valid.
+// algorithm here (Flutterwave: SHA256 hash; Monnify: signature header). Return true when the signature is valid.
 function verifyWebhookSignature(provider: string, _rawBody: string, signature: string | null): boolean {
   const secret = WEBHOOK_SECRETS[provider]
   if (!secret) return true // no secret configured: skip enforcement
@@ -120,7 +118,6 @@ serve(async (req) => {
 
   // Signature verification (provider secret is server-side only).
   const signature =
-    req.headers.get('x-paystack-signature') ??
     req.headers.get('x-flutterwave-signature') ??
     req.headers.get('x-monnify-signature')
   if (!verifyWebhookSignature(provider, rawBody, signature)) {

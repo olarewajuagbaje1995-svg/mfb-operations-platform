@@ -412,7 +412,7 @@ serve(async (req) => {
       amountKobo,
       reference,
       idempotencyKey: finalIdempotencyKey,
-      provider: 'paystack',
+      provider: 'monnify',
       status: 'completed',
       newBalanceKobo: newOutstanding,
       message: 'Repayment processed successfully.',

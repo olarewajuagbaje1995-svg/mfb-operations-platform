@@ -3,15 +3,14 @@
 //
 // Responsibilities:
 //   * POST /disburse-loan — execute a loan disbursement via Monnify Single
-//     Transfer (primary) with Paystack Transfer Recipient + Initiate Transfer
-//     fallback.
+//     Transfer (Monnify-only provider).
 //   * Idempotency key: `disburse-<application_id>` (or caller-supplied).
 //   * Atomically creates loan_accounts row + repayment_schedule installments
 //     + audit_trail entry on successful disbursement.
 //   * In PAYMENT_MODE=test, runs a deterministic test-mode disbursement
 //     without any network access or provider secrets.
 //
-// Provider secrets (MONNIFY_SECRET_KEY, MONNIFY_API_KEY, PAYSTACK_SECRET_KEY)
+// Provider secrets (MONNIFY_SECRET_KEY, MONNIFY_API_KEY)
 // and SUPABASE_SERVICE_ROLE_KEY are set as Edge Function secrets and read via
 // Deno.env.get() — they never reach the frontend.
 //
@@ -31,9 +30,6 @@ const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? '
 const MONNIFY_API_KEY = Deno.env.get('MONNIFY_API_KEY') ?? ''
 const MONNIFY_SECRET_KEY = Deno.env.get('MONNIFY_SECRET_KEY') ?? ''
 const MONNIFY_BASE_URL = Deno.env.get('MONNIFY_BASE_URL') ?? 'https://sandbox.monnify.com'
-
-const PAYSTACK_SECRET_KEY = Deno.env.get('PAYSTACK_SECRET_KEY') ?? ''
-const PAYSTACK_BASE_URL = Deno.env.get('PAYSTACK_BASE_URL') ?? 'https://api.paystack.co'
 
 const PAYMENT_MODE = Deno.env.get('PAYMENT_MODE') ?? ''
 const TEST_MODE = PAYMENT_MODE === 'test'
@@ -123,78 +119,6 @@ async function monnifySingleTransfer(
       reference: data.reference ?? params.reference,
       status: data.status ?? 'pending',
       providerReference: data.reference ?? null,
-    }
-  } catch {
-    return null
-  }
-}
-
-// Paystack: POST /transferrecipient (create recipient)
-async function paystackCreateRecipient(
-  fetch: typeof globalThis.fetch,
-  params: {
-    beneficiaryBankCode: string
-    beneficiaryAccountNumber: string
-    beneficiaryAccountName: string
-  },
-): Promise<{ ok: boolean; recipientCode?: string } | null> {
-  if (!PAYSTACK_SECRET_KEY) return null
-  try {
-    const res = await fetch(`${PAYSTACK_BASE_URL}/transferrecipient`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${PAYSTACK_SECRET_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        type: 'nuban',
-        name: params.beneficiaryAccountName,
-        account_number: params.beneficiaryAccountNumber,
-        bank_code: params.beneficiaryBankCode,
-        currency: 'NGN',
-      }),
-    })
-    if (!res.ok) return null
-    const body = (await res.json().catch(() => ({}))) as any
-    const data = body?.data ?? {}
-    return { ok: true, recipientCode: data.recipient_code ?? null }
-  } catch {
-    return null
-  }
-}
-
-// Paystack: POST /transfer (initiate transfer)
-async function paystackInitiateTransfer(
-  fetch: typeof globalThis.fetch,
-  params: {
-    recipientCode: string
-    amountKobo: number
-    reference: string
-  },
-): Promise<{ ok: boolean; reference?: string; status?: string; providerReference?: string } | null> {
-  if (!PAYSTACK_SECRET_KEY) return null
-  try {
-    const res = await fetch(`${PAYSTACK_BASE_URL}/transfer`, {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${PAYSTACK_SECRET_KEY}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        source: 'balance',
-        recipient: params.recipientCode,
-        amount: params.amountKobo, // Paystack expects amount in kobo for NGN
-        reference: params.reference,
-      }),
-    })
-    if (!res.ok) return null
-    const body = (await res.json().catch(() => ({}))) as any
-    const data = body?.data ?? body ?? {}
-    return {
-      ok: true,
-      reference: data.reference ?? params.reference,
-      status: data.status ?? 'pending',
-      providerReference: data.transfer_code ?? null,
     }
   } catch {
     return null
@@ -387,7 +311,7 @@ serve(async (req) => {
   }
 
   // -----------------------------------------------------------------------
-  // Live mode: fetch application, verify staff authorization, disburse.
+  // Live mode: fetch application, verify staff authorization, disburse via Monnify.
   // -----------------------------------------------------------------------
   try {
     const admin = supabaseAdmin()
@@ -449,42 +373,20 @@ serve(async (req) => {
     }
 
     // -----------------------------------------------------------------------
-    // Initiate transfer via Monnify (primary) / Paystack (fallback).
+    // Initiate transfer via Monnify (Monnify-only provider).
     // -----------------------------------------------------------------------
     let transferResult: { ok: boolean; reference?: string; status?: string; providerReference?: string } | null = null
     let providerUsed = ''
 
-    const order = requestedProvider === 'paystack' ? ['paystack', 'monnify'] : ['monnify', 'paystack']
-
-    for (const name of order) {
-      if (name === 'monnify') {
-        if (!MONNIFY_API_KEY || !MONNIFY_SECRET_KEY) continue
-        transferResult = await monnifySingleTransfer(globalThis.fetch, {
-          amountKobo,
-          reference: finalIdempotencyKey,
-          beneficiaryBankCode: beneficiaryBankCode!,
-          beneficiaryAccountNumber: beneficiaryAccountNumber!,
-          beneficiaryAccountName: beneficiaryAccountName,
-        })
-        if (transferResult?.ok) providerUsed = 'monnify'
-      } else {
-        if (!PAYSTACK_SECRET_KEY) continue
-        // Paystack: create recipient first, then initiate transfer.
-        const recipient = await paystackCreateRecipient(globalThis.fetch, {
-          beneficiaryBankCode: beneficiaryBankCode!,
-          beneficiaryAccountNumber: beneficiaryAccountNumber!,
-          beneficiaryAccountName: beneficiaryAccountName,
-        })
-        if (recipient?.ok && recipient.recipientCode) {
-          transferResult = await paystackInitiateTransfer(globalThis.fetch, {
-            recipientCode: recipient.recipientCode,
-            amountKobo,
-            reference: finalIdempotencyKey,
-          })
-          if (transferResult?.ok) providerUsed = 'paystack'
-        }
-      }
-      if (transferResult?.ok) break
+    if (MONNIFY_API_KEY && MONNIFY_SECRET_KEY) {
+      transferResult = await monnifySingleTransfer(globalThis.fetch, {
+        amountKobo,
+        reference: finalIdempotencyKey,
+        beneficiaryBankCode: beneficiaryBankCode!,
+        beneficiaryAccountNumber: beneficiaryAccountNumber!,
+        beneficiaryAccountName: beneficiaryAccountName,
+      })
+      if (transferResult?.ok) providerUsed = 'monnify'
     }
 
     if (!transferResult?.ok) {

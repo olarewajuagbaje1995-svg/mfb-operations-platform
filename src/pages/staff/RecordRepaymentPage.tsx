@@ -26,7 +26,7 @@ type LoanAccountSummary = {
 const CHANNELS: Array<{ value: Channel; label: string }> = [
   { value: 'manual_entry', label: 'Manual entry (staff)' },
   { value: 'bank_transfer', label: 'Bank transfer reconciliation' },
-  { value: 'online_provider', label: 'Online provider (Paystack / Flutterwave / Monnify)' },
+  { value: 'online_provider', label: 'Online provider (Monnify)' },
 ]
 
 export default function RecordRepaymentPage() {
