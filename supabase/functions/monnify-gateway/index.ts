@@ -16,21 +16,36 @@
 //     via POST /api/v1/merchant/transactions/init-transaction.
 //   * POST / with JSON action 'verify_repayment' — verify a payment transaction
 //     via GET /api/v2/transactions/{reference}.
+//   * Monnify wraps successful responses in `responseBody` (not `response`). Every
+//     helper unwraps `body?.responseBody ?? body?.response ?? body` and surfaces
+//     Monnify's `responseMessage` plus the raw payload on failure — errors are
+//     never swallowed into `null`.
 //   * Returns structured JSON: { ok, provider: 'monnify', mode, ... } on success
-//     or { ok: false, provider: 'monnify', mode, action, error } on failure.
+//     or { ok: false, provider: 'monnify', mode, action, error, raw? } on failure.
 //   * Provider secrets (MONNIFY_API_KEY, MONNIFY_SECRET_KEY,
 //     MONNIFY_WALLET_ACCOUNT) are Edge Function secrets read via Deno.env.get()
 //     — they never reach the frontend.
 //
-// CORS: only origins listed in ALLOWED_ORIGINS are reflected; unset = deny-all.
+// CORS: when ALLOWED_ORIGINS is unset, the gateway reflects
+// https://mfb-operations-platform-e6od.vercel.app, any *.vercel.app origin and
+// localhost origins. When ALLOWED_ORIGINS is set, only listed origins are
+// reflected.
 
 import { serve } from 'https://deno.land/std@0.223.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
-const ALLOWED_ORIGINS = (Deno.env.get('ALLOWED_ORIGINS') ?? '')
+const DEFAULT_ORIGINS = [
+  'https://mfb-operations-platform-e6od.vercel.app',
+  'http://localhost:5173',
+  'http://localhost:3000',
+]
+
+const ENV_ORIGINS = (Deno.env.get('ALLOWED_ORIGINS') ?? '')
   .split(',')
   .map((o) => o.trim())
   .filter(Boolean)
+
+const ALLOWED_ORIGINS = ENV_ORIGINS.length > 0 ? ENV_ORIGINS : DEFAULT_ORIGINS
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
@@ -57,7 +72,7 @@ function corsHeaders(request: Request): Record<string, string> {
     'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
     'Access-Control-Allow-Methods': 'POST, OPTIONS',
   }
-  if (origin && ALLOWED_ORIGINS.includes(origin)) {
+  if (origin && (ALLOWED_ORIGINS.includes(origin) || origin.endsWith('.vercel.app'))) {
     headers['Access-Control-Allow-Origin'] = origin
     headers['Vary'] = 'Origin'
   }
@@ -67,7 +82,10 @@ function corsHeaders(request: Request): Record<string, string> {
 function json(data: unknown, status = 200, request?: Request): Response {
   return new Response(JSON.stringify(data), {
     status,
-    headers: { 'Content-Type': 'application/json', ...corsHeaders(request ?? new Request('https://example.org')) },
+    headers: {
+      'Content-Type': 'application/json',
+      ...corsHeaders(request ?? new Request('https://example.org')),
+    },
   })
 }
 
@@ -75,9 +93,18 @@ function monnifyHeaders(accessToken: string): Record<string, string> {
   return { Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json' }
 }
 
+// Monnify wraps successful responses in `responseBody` (not `response`).
+function unwrapMonnify(body: any): any {
+  return body?.responseBody ?? body?.response ?? body ?? {}
+}
+
 // Monnify authentication: Basic auth over apiKey:secretKey.
-async function monnifyAccessToken(fetch: typeof globalThis.fetch): Promise<string | null> {
-  if (!MONNIFY_API_KEY || !MONNIFY_SECRET_KEY) return null
+async function monnifyAccessToken(
+  fetch: typeof globalThis.fetch,
+): Promise<{ token: string | null; error?: string }> {
+  if (!MONNIFY_API_KEY || !MONNIFY_SECRET_KEY) {
+    return { token: null, error: 'Missing MONNIFY_API_KEY or MONNIFY_SECRET_KEY' }
+  }
   try {
     const res = await fetch(`${MONNIFY_BASE_URL}/api/v1/auth/login`, {
       method: 'POST',
@@ -86,11 +113,19 @@ async function monnifyAccessToken(fetch: typeof globalThis.fetch): Promise<strin
         'Content-Type': 'application/json',
       },
     })
-    if (!res.ok) return null
-    const body = (await res.json().catch(() => ({}))) as { accessToken?: string; access_token?: string }
-    return body.accessToken ?? body.access_token ?? null
-  } catch {
-    return null
+    const body = (await res.json().catch(() => ({}))) as any
+    if (!res.ok || body?.requestSuccessful === false) {
+      return {
+        token: null,
+        error: body?.responseMessage || `Monnify auth failed (${res.status})`,
+        raw: body,
+      }
+    }
+    const data = unwrapMonnify(body)
+    const token = data.accessToken ?? data.access_token ?? body.accessToken ?? null
+    return token ? { token } : { token: null, error: 'Monnify auth response missing accessToken' }
+  } catch (err: any) {
+    return { token: null, error: err?.message || 'Monnify auth network error' }
   }
 }
 
@@ -99,26 +134,31 @@ async function validateAccount(
   fetch: typeof globalThis.fetch,
   accountNumber: string,
   bankCode: string,
-): Promise<{ ok: boolean; accountName?: string; reference?: string; raw?: unknown } | null> {
-  if (!MONNIFY_API_KEY || !MONNIFY_SECRET_KEY) return null
-  const token = await monnifyAccessToken(fetch)
-  if (!token) return null
+): Promise<{ ok: boolean; accountName?: string; reference?: string; raw?: unknown; error?: string }> {
+  const auth = await monnifyAccessToken(fetch)
+  if (!auth.token) return { ok: false, error: auth.error }
   try {
     const res = await fetch(
       `${MONNIFY_BASE_URL}/api/v2/disbursements/account/validate?accountNumber=${encodeURIComponent(accountNumber)}&bankCode=${encodeURIComponent(bankCode)}`,
-      { method: 'GET', headers: monnifyHeaders(token) },
+      { method: 'GET', headers: monnifyHeaders(auth.token) },
     )
-    if (!res.ok) return null
     const body = (await res.json().catch(() => ({}))) as any
-    const data = body?.response ?? body ?? {}
+    if (!res.ok || body?.requestSuccessful === false) {
+      return {
+        ok: false,
+        error: body?.responseMessage || `Account validation failed (${res.status})`,
+        raw: body,
+      }
+    }
+    const data = unwrapMonnify(body)
     return {
       ok: true,
       accountName: data.accountName ?? data.account_name ?? null,
       reference: data.reference ?? data.validationReference ?? null,
       raw: body,
     }
-  } catch {
-    return null
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Account validation request failed' }
   }
 }
 
@@ -133,14 +173,14 @@ async function monnifyDisburse(
     destinationAccountNumber: string
     destinationAccountName: string
   },
-): Promise<{ ok: boolean; reference?: string; status?: string; raw?: unknown } | null> {
-  if (!MONNIFY_API_KEY || !MONNIFY_SECRET_KEY || !MONNIFY_WALLET_ACCOUNT) return null
-  const token = await monnifyAccessToken(fetch)
-  if (!token) return null
+): Promise<{ ok: boolean; reference?: string; status?: string; raw?: unknown; error?: string }> {
+  if (!MONNIFY_WALLET_ACCOUNT) return { ok: false, error: 'MONNIFY_WALLET_ACCOUNT is not configured' }
+  const auth = await monnifyAccessToken(fetch)
+  if (!auth.token) return { ok: false, error: auth.error }
   try {
     const res = await fetch(`${MONNIFY_BASE_URL}/api/v2/disbursements/single`, {
       method: 'POST',
-      headers: monnifyHeaders(token),
+      headers: monnifyHeaders(auth.token),
       body: JSON.stringify({
         amount: params.amount, // NGN in Naira (not kobo)
         reference: params.reference,
@@ -152,17 +192,23 @@ async function monnifyDisburse(
         sourceAccountNumber: MONNIFY_WALLET_ACCOUNT,
       }),
     })
-    if (!res.ok) return null
     const body = (await res.json().catch(() => ({}))) as any
-    const data = body?.response ?? body ?? {}
+    if (!res.ok || body?.requestSuccessful === false) {
+      return {
+        ok: false,
+        error: body?.responseMessage || `Disbursement failed (${res.status})`,
+        raw: body,
+      }
+    }
+    const data = unwrapMonnify(body)
     return {
       ok: true,
       reference: data.reference ?? params.reference,
       status: data.status ?? 'pending',
       raw: body,
     }
-  } catch {
-    return null
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Disbursement request failed' }
   }
 }
 
@@ -175,14 +221,13 @@ async function monnifyVerifyBvn(
     bankCode: string
     accountName: string
   },
-): Promise<{ ok: boolean; matched?: boolean; reference?: string; raw?: unknown } | null> {
-  if (!MONNIFY_API_KEY || !MONNIFY_SECRET_KEY) return null
-  const token = await monnifyAccessToken(fetch)
-  if (!token) return null
+): Promise<{ ok: boolean; matched?: boolean; reference?: string; raw?: unknown; error?: string }> {
+  const auth = await monnifyAccessToken(fetch)
+  if (!auth.token) return { ok: false, error: auth.error }
   try {
     const res = await fetch(`${MONNIFY_BASE_URL}/api/v1/vas/bvn-details-match`, {
       method: 'POST',
-      headers: monnifyHeaders(token),
+      headers: monnifyHeaders(auth.token),
       body: JSON.stringify({
         bvn: params.bvn,
         account_number: params.accountNumber,
@@ -190,17 +235,23 @@ async function monnifyVerifyBvn(
         account_name: params.accountName,
       }),
     })
-    if (!res.ok) return null
     const body = (await res.json().catch(() => ({}))) as any
-    const data = body?.response ?? body ?? {}
+    if (!res.ok || body?.requestSuccessful === false) {
+      return {
+        ok: false,
+        error: body?.responseMessage || `BVN check failed (${res.status})`,
+        raw: body,
+      }
+    }
+    const data = unwrapMonnify(body)
     return {
       ok: true,
       matched: data.matched ?? data.isMatch ?? null,
       reference: data.reference ?? data.validationReference ?? null,
       raw: body,
     }
-  } catch {
-    return null
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'BVN check request failed' }
   }
 }
 
@@ -214,14 +265,14 @@ async function monnifyInitTransaction(
     paymentReference: string
     paymentDescription: string
   },
-): Promise<{ ok: boolean; paymentReference?: string; checkoutUrl?: string; raw?: unknown } | null> {
-  if (!MONNIFY_API_KEY || !MONNIFY_SECRET_KEY || !MONNIFY_CONTRACT_CODE) return null
-  const token = await monnifyAccessToken(fetch)
-  if (!token) return null
+): Promise<{ ok: boolean; paymentReference?: string; checkoutUrl?: string; raw?: unknown; error?: string }> {
+  if (!MONNIFY_CONTRACT_CODE) return { ok: false, error: 'MONNIFY_CONTRACT_CODE is not configured' }
+  const auth = await monnifyAccessToken(fetch)
+  if (!auth.token) return { ok: false, error: auth.error }
   try {
     const res = await fetch(`${MONNIFY_BASE_URL}/api/v1/merchant/transactions/init-transaction`, {
       method: 'POST',
-      headers: monnifyHeaders(token),
+      headers: monnifyHeaders(auth.token),
       body: JSON.stringify({
         amount: params.amount, // NGN
         customerEmail: params.customerEmail,
@@ -239,17 +290,23 @@ async function monnifyInitTransaction(
         ],
       }),
     })
-    if (!res.ok) return null
     const body = (await res.json().catch(() => ({}))) as any
-    const data = body?.response ?? body ?? {}
+    if (!res.ok || body?.requestSuccessful === false) {
+      return {
+        ok: false,
+        error: body?.responseMessage || `Init transaction failed (${res.status})`,
+        raw: body,
+      }
+    }
+    const data = unwrapMonnify(body)
     return {
       ok: true,
       paymentReference: data.paymentReference ?? params.paymentReference,
       checkoutUrl: data.checkoutUrl ?? data.checkout_url ?? null,
       raw: body,
     }
-  } catch {
-    return null
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Init transaction request failed' }
   }
 }
 
@@ -257,26 +314,31 @@ async function monnifyInitTransaction(
 async function monnifyVerifyTransaction(
   fetch: typeof globalThis.fetch,
   transactionReference: string,
-): Promise<{ ok: boolean; status?: string; amount?: number; raw?: unknown } | null> {
-  if (!MONNIFY_API_KEY || !MONNIFY_SECRET_KEY) return null
-  const token = await monnifyAccessToken(fetch)
-  if (!token) return null
+): Promise<{ ok: boolean; status?: string; amount?: number; raw?: unknown; error?: string }> {
+  const auth = await monnifyAccessToken(fetch)
+  if (!auth.token) return { ok: false, error: auth.error }
   try {
     const res = await fetch(
       `${MONNIFY_BASE_URL}/api/v2/transactions/${encodeURIComponent(transactionReference)}`,
-      { method: 'GET', headers: monnifyHeaders(token) },
+      { method: 'GET', headers: monnifyHeaders(auth.token) },
     )
-    if (!res.ok) return null
     const body = (await res.json().catch(() => ({}))) as any
-    const data = body?.response ?? body ?? {}
+    if (!res.ok || body?.requestSuccessful === false) {
+      return {
+        ok: false,
+        error: body?.responseMessage || `Verify transaction failed (${res.status})`,
+        raw: body,
+      }
+    }
+    const data = unwrapMonnify(body)
     return {
       ok: true,
-      status: data.status ?? data.paymentStatus ?? null,
-      amount: data.amount ?? data.amountPaid ?? null,
+      status: data.paymentStatus ?? data.status ?? null,
+      amount: data.amountPaid ?? data.amount ?? null,
       raw: body,
     }
-  } catch {
-    return null
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Verify transaction request failed' }
   }
 }
 
@@ -347,8 +409,12 @@ serve(async (req) => {
         return json({ ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: 'account_number and bank_code are required' }, 400, req)
       }
       const result = await validateAccount(globalThis.fetch, accountNumber, bankCode)
-      if (!result?.ok) {
-        return json({ ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: 'Monnify could not validate the account.' }, 502, req)
+      if (!result.ok) {
+        return json(
+          { ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: result.error || 'Monnify could not validate the account.', raw: result.raw },
+          502,
+          req,
+        )
       }
       return json(
         {
@@ -400,8 +466,12 @@ serve(async (req) => {
         destinationAccountNumber,
         destinationAccountName,
       })
-      if (!result?.ok) {
-        return json({ ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: 'Monnify could not execute the disbursement.' }, 502, req)
+      if (!result.ok) {
+        return json(
+          { ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: result.error || 'Monnify could not execute the disbursement.', raw: result.raw },
+          502,
+          req,
+        )
       }
       return json(
         {
@@ -428,8 +498,12 @@ serve(async (req) => {
         )
       }
       const result = await monnifyVerifyBvn(globalThis.fetch, { bvn, accountNumber, bankCode, accountName })
-      if (!result?.ok) {
-        return json({ ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: 'Monnify could not verify BVN details.' }, 502, req)
+      if (!result.ok) {
+        return json(
+          { ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: result.error || 'Monnify could not verify BVN details.', raw: result.raw },
+          502,
+          req,
+        )
       }
       return json(
         {
@@ -465,9 +539,9 @@ serve(async (req) => {
         paymentReference,
         paymentDescription: paymentDescription ?? `Repayment ${paymentReference}`,
       })
-      if (!result?.ok) {
+      if (!result.ok) {
         return json(
-          { ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: 'Monnify could not initialize the repayment transaction.' },
+          { ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: result.error || 'Monnify could not initialize the repayment transaction.', raw: result.raw },
           502,
           req,
         )
@@ -497,9 +571,9 @@ serve(async (req) => {
         )
       }
       const result = await monnifyVerifyTransaction(globalThis.fetch, transactionReference)
-      if (!result?.ok) {
+      if (!result.ok) {
         return json(
-          { ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: 'Monnify could not verify the transaction.' },
+          { ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: result.error || 'Monnify could not verify the transaction.', raw: result.raw },
           502,
           req,
         )

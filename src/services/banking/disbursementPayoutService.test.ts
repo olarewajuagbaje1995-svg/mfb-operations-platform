@@ -170,6 +170,8 @@ describe('disburseLoan — Monnify gateway provider', () => {
     expect(result.mode).toBe('test')
     expect(result.status).toBe('active_loan')
     expect(result.disbursementReference).toBe('DISB-app-1')
+    expect(result.fallbackToTest).toBe(true)
+    expect(result.fallbackReason).toBe('monnify_gateway_unreachable')
   })
 
   it('falls back to test mode when the sandbox disbursement is pending authorization', async () => {
@@ -193,6 +195,8 @@ describe('disburseLoan — Monnify gateway provider', () => {
 
     expect(result.mode).toBe('test')
     expect(result.status).toBe('active_loan')
+    expect(result.fallbackToTest).toBe(true)
+    expect(result.fallbackReason).toBe('pending_authorization_in_sandbox')
   })
 
   it('surfaces a hard gateway error instead of falling back', async () => {

@@ -113,11 +113,16 @@ async function testModeFallback(
   }
   const orgId = members[0].org_id
 
-  // Record the test-mode verification directly. bank_account_verifications
-  // columns (0002): org_id, customer_id, account_number, account_name,
-  // bank_code, provider, verification_reference, status, verified_at, created_at.
+  // Record the test-mode verification directly.
+  // bank_account_verifications columns (0002 + 0010 additions):
+  //   org_id, customer_id, account_number, account_name, bank_code, provider,
+  //   verification_reference, status, verified_at, created_at, bvn, bvn_hash,
+  //   bvn_last4, match_score, verified, is_verified, error_message, metadata,
+  //   raw_response.
   // customer_id is left null: without an application context the customer
   // cannot be resolved from these params alone.
+  // provider 'test_mode' is allowed by the bank_account_verifications.provider
+  // check constraint (see supabase/sql/wipe_and_verify_db.sql).
   const { error } = await supabase.from('bank_account_verifications').insert({
     org_id: orgId,
     customer_id: null,
@@ -129,6 +134,15 @@ async function testModeFallback(
     status: 'verified',
     verified_at: now,
     created_at: now,
+    bvn: bvn ?? null,
+    bvn_hash: null,
+    bvn_last4: bvn ? String(bvn).slice(-4) : null,
+    match_score: null,
+    verified: true,
+    is_verified: true,
+    error_message: null,
+    metadata: { mode: 'test_mode', reason: 'monnify_gateway_unreachable' },
+    raw_response: null,
   })
   if (error) throw new Error(`Verification record insert failed: ${error.message}`)
 

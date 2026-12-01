@@ -47,6 +47,8 @@ export default function ApplicationDetailPage() {
     beneficiaryAccountName: string
     transitioned?: boolean
     transitionError?: string
+    fallbackToTest?: boolean
+    fallbackReason?: string
   } | null>(null)
 
   // Payout account correction (shown when the application has no payout account on file)
@@ -344,6 +346,11 @@ export default function ApplicationDetailPage() {
       </div>
 
       {/* Disbursement confirmation banner (shown after a successful officer payout) */}
+      {disbursementResult && disbursementResult.fallbackToTest && (
+        <Alert tone="warning">
+          Disbursement could not reach the Monnify gateway ({disbursementResult.fallbackReason}) and was recorded in simulated test mode instead. No real funds were sent.
+        </Alert>
+      )}
       {disbursementResult && (
         <Alert tone="success">
           Loan disbursed to <b>{`****${String(disbursementResult.beneficiaryAccountNumber).slice(-4)}`}</b> at{' '}

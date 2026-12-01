@@ -15,6 +15,12 @@
 //           falls back to test mode so the officer flow never breaks without
 //           credentials. A hard provider error (bad payload, invalid key) still
 //           surfaces to the officer.
+//   monnify (VITE_DISBURSEMENT_PROVIDER=monnify) — POSTs to the monnify-gateway
+//           Edge Function with action 'disburse'. A gateway/network failure or a
+//           PENDING_AUTHORIZATION sandbox gate falls back to simulated test mode,
+//           but the fallback is surfaced via fallbackToTest / fallbackReason /
+//           gatewayError / gatewayRaw instead of being silent — a hard provider
+//           error (e.g. insufficient funds) throws to the officer.
 //
 // All kobo amounts are integer-rounded before being written to bigint kobo
 // columns. No GENERATED ALWAYS columns are written.
@@ -44,6 +50,14 @@ export interface DisburseLoanResult {
   beneficiaryAccountName: string
   transitioned?: boolean   // whether the application status moved to active_loan
   transitionError?: string
+  /** Set when live-mode disbursement fell back to simulated test mode. */
+  fallbackToTest?: boolean
+  /** Why the fallback happened (e.g. 'monnify_gateway_unreachable'). */
+  fallbackReason?: string
+  /** Monnify gateway error message when the provider rejected the disbursement. */
+  gatewayError?: string
+  /** Raw provider payload returned with the gateway error, when available. */
+  gatewayRaw?: unknown
 }
 
 const DISBURSEMENT_MODE = (import.meta.env.VITE_DISBURSEMENT_MODE ?? 'test') as PayoutMode
@@ -154,9 +168,15 @@ async function runLiveMode(params: DisburseLoanParams): Promise<DisburseLoanResu
   }
 }
 
-/** Monnify sandbox-gateway disbursement. Falls back to simulated test mode
- *  when the gateway is unreachable or the sandbox disbursement is pending
- *  authorization (PENDING_AUTHORIZATION). */
+/** Monnify sandbox-gateway disbursement.
+ *
+ * Falls back to simulated test mode when the gateway is unreachable or the
+ * sandbox disbursement is pending authorization (PENDING_AUTHORIZATION). The
+ * fallback is surfaced on the result (fallbackToTest / fallbackReason /
+ * gatewayError / gatewayRaw) so callers can warn the officer instead of
+ * presenting a simulated payout as real. A hard provider rejection (e.g.
+ * insufficient funds) throws to the caller.
+ */
 async function runMonnifyGateway(params: DisburseLoanParams, accessToken: string): Promise<DisburseLoanResult> {
   const reference = params.idempotencyKey ?? `disb-${params.applicationId}-${Date.now()}`
 
@@ -193,18 +213,28 @@ async function runMonnifyGateway(params: DisburseLoanParams, accessToken: string
     const status = String(body.status ?? '')
 
     // Sandbox permission/OTP gate: the disbursement cannot proceed until
-    // authorized — fall back to simulated test mode with a clear notice.
+    // authorized — fall back to simulated test mode and surface it.
     if (status === 'PENDING_AUTHORIZATION' || /PENDING_AUTHORIZATION/i.test(String(body.error ?? ''))) {
       console.warn(
         '[disburseLoan] Monnify gateway declined the disbursement — falling back to test/sandbox mode.',
         body.error ?? body,
       )
-      return runTestMode(params)
+      const testResult = await runTestMode(params)
+      return {
+        ...testResult,
+        fallbackToTest: true,
+        fallbackReason: 'pending_authorization_in_sandbox',
+        gatewayError: body.error ?? 'PENDING_AUTHORIZATION',
+        gatewayRaw: body,
+      }
     }
 
     // Any other gateway rejection is a hard provider error that surfaces to the officer.
     if (!body.ok) {
-      throw new Error(body.error || 'Monnify disbursement was not accepted.')
+      const err = new Error(body.error || 'Monnify disbursement was not accepted.')
+      ;(err as any).gatewayError = body.error
+      ;(err as any).gatewayRaw = body
+      throw err
     }
 
     return {
@@ -219,7 +249,14 @@ async function runMonnifyGateway(params: DisburseLoanParams, accessToken: string
   } catch (err: unknown) {
     if (isNetworkFailure(err)) {
       console.warn('[disburseLoan] Monnify gateway unreachable — falling back to test/sandbox mode.', err)
-      return runTestMode(params)
+      const testResult = await runTestMode(params)
+      return {
+        ...testResult,
+        fallbackToTest: true,
+        fallbackReason: 'monnify_gateway_unreachable',
+        gatewayError: err instanceof Error ? err.message : 'Monnify gateway unreachable',
+        gatewayRaw: undefined,
+      }
     }
     throw err
   }
@@ -229,13 +266,14 @@ async function runMonnifyGateway(params: DisburseLoanParams, accessToken: string
  * Disburse a loan to the customer's payout account.
  *
  * When VITE_DISBURSEMENT_PROVIDER is 'monnify', routes through the
- * monnify-gateway Edge Function (sandbox) and transparently falls back to the
- * simulated test mode when the gateway is unreachable or returns a
- * PENDING_AUTHORIZATION status. Otherwise defaults to test/sandbox mode
- * (VITE_DISBURSEMENT_MODE ?? 'test') when no external transfer API key /
- * Edge Function is configured, so the officer flow works immediately without
- * credentials. Live mode calls the disbursement-payout Edge Function and
- * transparently falls back to test mode when the function or its keys are absent.
+ * monnify-gateway Edge Function (sandbox). A gateway failure or
+ * PENDING_AUTHORIZATION falls back to simulated test mode, but the fallback is
+ * surfaced via fallbackToTest / fallbackReason / gatewayError / gatewayRaw so
+ * it is never mistaken for a real provider disbursement. Otherwise defaults to
+ * test/sandbox mode (VITE_DISBURSEMENT_MODE ?? 'test') when no external
+ * transfer API key / Edge Function is configured, so the officer flow works
+ * immediately without credentials. Live mode calls the disbursement-payout Edge
+ * Function and falls back to test mode when the function or its keys are absent.
  */
 export async function disburseLoan(params: DisburseLoanParams): Promise<DisburseLoanResult> {
   const { data: { session } } = await supabase.auth.getSession()
