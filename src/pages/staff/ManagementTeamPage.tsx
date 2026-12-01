@@ -274,7 +274,7 @@ export default function ManagementTeamPage() {
             <span>Public Website Content</span>
           </div>
           <h1 className="mt-1 font-heading text-2xl font-extrabold text-[#061E45]">
-            Management &amp; Leadership
+            Management & Leadership
           </h1>
           <p className="mt-1 text-sm text-[#475467]">
             Add, edit, or publish Board members, CEO, Executives, and

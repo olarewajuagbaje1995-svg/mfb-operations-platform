@@ -374,7 +374,7 @@ export default function AboutPage() {
           <div className="grid items-center gap-8 lg:grid-cols-12">
             <div className="lg:col-span-7">
               <p className="text-xs font-extrabold uppercase tracking-[0.18em] text-[#B8840A]">
-                LEADERSHIP &amp; GOVERNANCE
+                LEADERSHIP & GOVERNANCE
               </p>
               <h2 className="mt-3 font-heading text-3xl font-extrabold text-[#061E45] sm:text-4xl">
                 {content.leadership_title}
@@ -399,7 +399,7 @@ export default function AboutPage() {
                   className="mt-2 font-heading text-2xl font-extrabold !text-white"
                   style={{ color: '#FFFFFF' }}
                 >
-                  Management &amp; Leadership
+                  Management & Leadership
                 </h3>
                 <p
                   className="mt-3 text-sm leading-6 !text-white/90"

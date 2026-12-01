@@ -100,6 +100,10 @@ export default function ApplyPage() {
     status: string
   } | null>(null)
   const [verificationError, setVerificationError] = useState<string | null>(null)
+  // Info shown to unauthenticated (public) applicants: verification is deferred
+  // to the officer KYC workflow instead of erroring, so the application can still
+  // be submitted with its payout details saved.
+  const [verificationInfo, setVerificationInfo] = useState<string | null>(null)
 
   // Auth context — used to prevent staff session pollution on public applications.
   const auth = useAuth()
@@ -233,6 +237,7 @@ export default function ApplyPage() {
   async function handleVerifyBankAndBvn() {
     setError(null)
     setVerificationError(null)
+    setVerificationInfo(null)
 
     if (!payoutBankCode || !isValidBankCode(payoutBankCode)) {
       setVerificationError('Please select a valid payout bank.')
@@ -248,6 +253,20 @@ export default function ApplyPage() {
     }
 
     setVerifying(true)
+    // Public (unauthenticated) applicants cannot call the server-side verify
+    // Edge Function (it requires a bearer session). Defer verification to the
+    // officer KYC workflow instead of erroring — the payout details are still
+    // saved with the application on submission.
+    if (!auth.session) {
+      setVerificationInfo(
+        'Bank & BVN verification is run by our credit team during officer review. Your payout details are saved with this application and verified before any disbursement.',
+      )
+      setVerificationResult(null)
+      setVerificationError(null)
+      setVerifying(false)
+      return
+    }
+
     try {
       const result = await verifyBankAndBvn({
         accountNumber: payoutAccountNumber,
@@ -695,7 +714,7 @@ export default function ApplyPage() {
                 <div className="space-y-5">
                   <div className="border-b border-[#DCE5F1] pb-4">
                     <h2 className="font-heading text-xl font-extrabold text-[#061E45]">
-                      1. Personal &amp; Contact Information
+                      1. Personal & Contact Information
                     </h2>
                     <p className="mt-1 text-xs text-[#475467]">
                       Let&apos;s start with the basic details we need to
@@ -789,7 +808,7 @@ export default function ApplyPage() {
                     <div className="flex items-center gap-2 mb-3">
                       <ShieldCheck className="h-5 w-5 text-[#0B2F5B]" />
                       <span className="text-xs font-extrabold uppercase tracking-wide text-[#061E45]">
-                        Bank &amp; BVN Verification
+                        Bank & BVN Verification
                       </span>
                     </div>
                     <p className="text-[11px] text-[#475467] mb-4">
@@ -804,8 +823,14 @@ export default function ApplyPage() {
                       loading={verifying}
                       className="w-full sm:w-auto rounded-xl bg-[#0B2F5B] px-5 py-2.5 text-sm font-extrabold text-white hover:bg-[#083a6e] disabled:bg-[#DCE5F1] disabled:text-[#667085]"
                     >
-                      {isStaff ? 'Staff skip: verify in pipeline' : 'Verify Bank &amp; BVN'}
+                      {isStaff ? 'Staff skip: verify in pipeline' : 'Verify Bank & BVN'}
                     </Button>
+
+                    {verificationInfo && (
+                      <div className="mt-3 rounded-lg border border-[#FCD34D]/40 bg-[#FFFBEB]/70 px-3 py-2 text-xs text-[#92400E]">
+                        {verificationInfo}
+                      </div>
+                    )}
 
                     {verificationError && (
                       <div className="mt-3 rounded-lg border border-[#FCA5A5] bg-[#FEF2F2] px-3 py-2 text-xs text-[#991B1B]">
@@ -880,7 +905,7 @@ export default function ApplyPage() {
                 <div className="space-y-5">
                   <div className="border-b border-[#DCE5F1] pb-4">
                     <h2 className="font-heading text-xl font-extrabold text-[#061E45]">
-                      2. Employment &amp; Financial Profile
+                      2. Employment & Financial Profile
                     </h2>
                     <p className="mt-1 text-xs text-[#475467]">
                       Tell us about your earnings to calculate your borrowing
@@ -947,7 +972,7 @@ export default function ApplyPage() {
                 <div className="space-y-5">
                   <div className="border-b border-[#DCE5F1] pb-4">
                     <h2 className="font-heading text-xl font-extrabold text-[#061E45]">
-                      3. Loan Request &amp; Terms
+                      3. Loan Request & Terms
                     </h2>
                     <p className="mt-1 text-xs text-[#475467]">
                       Choose an available financing product and repayment
@@ -1044,7 +1069,7 @@ export default function ApplyPage() {
                         </div>
                         <div className="rounded-xl border border-[#DCE5F1] bg-[#F1F6FE]/60 p-3">
                           <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">
-                            Interest Rate &amp; Method
+                            Interest Rate & Method
                           </span>
                           <p className="mt-0.5 font-mono text-sm font-extrabold text-[#061E45]">
                             {selectedProductData.annual_interest_pct}% p.a. (
@@ -1171,7 +1196,7 @@ export default function ApplyPage() {
                 <div className="space-y-6">
                   <div className="border-b border-[#DCE5F1] pb-4">
                     <h2 className="font-heading text-xl font-extrabold text-[#061E45]">
-                      5. Summary &amp; Authorization
+                      5. Summary & Authorization
                     </h2>
                     <p className="mt-1 text-xs text-[#475467]">
                       Review your summary details before final transmission to
@@ -1232,7 +1257,7 @@ export default function ApplyPage() {
                         </div>
                         <div>
                           <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">
-                            Interest Rate &amp; Method
+                            Interest Rate & Method
                           </span>
                           <p className="mt-0.5 text-sm font-extrabold text-[#061E45]">
                             {selectedProductData.annual_interest_pct}% p.a. (

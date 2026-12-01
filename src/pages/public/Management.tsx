@@ -320,7 +320,7 @@ export default function Management() {
                   className="text-xs font-extrabold uppercase tracking-[0.18em] !text-[#FFD036]"
                   style={{ color: '#FFD036' }}
                 >
-                  Leadership &amp; Governance
+                  Leadership & Governance
                 </span>
               </div>
 

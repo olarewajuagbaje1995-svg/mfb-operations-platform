@@ -215,7 +215,7 @@ export default function PipelinePage() {
         <div className="flex items-center justify-between mb-4">
           <div>
             <h2 className="font-heading text-lg font-extrabold text-[#061E45]">
-              Payout Bank &amp; BVN Verification
+              Payout Bank & BVN Verification
             </h2>
             <p className="text-xs text-[#475467]">
               Staff can re-verify the payout account name and BVN match for any
@@ -287,7 +287,7 @@ export default function PipelinePage() {
                       variant={alreadyVerified ? 'secondary' : undefined}
                       className="px-3 py-1.5 text-xs"
                     >
-                      {alreadyVerified ? 'Verified' : 'Re-verify Bank &amp; BVN'}
+                      {alreadyVerified ? 'Verified' : 'Re-verify Bank & BVN'}
                     </Button>
                   </div>
                 </div>

@@ -410,7 +410,7 @@ export async function checkCreditBureau(
 
   const { data: { session } } = await supabase.auth.getSession()
   if (!session?.access_token) {
-    throw new Error('Authentication required to run credit bureau check.')
+    throw new Error('Authentication required to run credit bureau check — please sign in.')
   }
   const userId = session.user.id
 

@@ -103,7 +103,7 @@ export async function verifyBankAndBvn(
 
   const { data: { session } } = await supabase.auth.getSession()
   if (!session?.access_token) {
-    throw new Error('Authentication required to verify bank account.')
+    throw new Error('Authentication required to verify bank account — please sign in.')
   }
 
   const edgeFunctionUrl =

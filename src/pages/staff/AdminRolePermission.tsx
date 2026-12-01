@@ -191,7 +191,7 @@ export default function AdminRolePermission() {
     <div className="space-y-6">
       <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
         <div>
-          <h1 className="text-2xl font-bold text-navy-900">Role &amp; Permission / Audit Trail</h1>
+          <h1 className="text-2xl font-bold text-navy-900">Role & Permission / Audit Trail</h1>
           <p className="mt-1 text-sm text-muted">
             Inspect role assignments and the immutable audit trail.{' '}
             {isPlatformAdmin ? 'Platform admin — cross-org visibility.' : 'Org-scoped visibility.'}

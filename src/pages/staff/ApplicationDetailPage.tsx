@@ -143,8 +143,9 @@ export default function ApplicationDetailPage() {
       return
     const accountNumber = app.payout_account_number ?? app.customers?.payout_account_number
     const bankName = app.payout_bank_name ?? app.customers?.payout_bank_name
-    if (!bankName || !accountNumber) {
-      setDisbursementError('Payout bank account is not set. Enter the bank and account number in the Payout Account panel above, then disburse.')
+    const bankCode = app.payout_bank_code ?? app.customers?.payout_bank_code
+    if (!bankCode || !bankName || !accountNumber) {
+      setDisbursementError('Payout bank account is not set. Save the bank, account number and account name in the Payout Account panel above, then disburse.')
       return
     }
     setDisbursementLoading(true)
@@ -256,6 +257,14 @@ export default function ApplicationDetailPage() {
   // due to high exposure cannot be approved through the normal flow.
   const canApprove = app ? app.underwriting_recommendation !== 'decline_high_exposure' : false
 
+  // Payout account on file (loan application takes precedence, customer record
+  // is the fallback). Required before the "Pay Now" disbursement trigger.
+  const hasPayoutAccount = Boolean(
+    (app?.payout_bank_code || app?.customers?.payout_bank_code) &&
+      (app?.payout_bank_name || app?.customers?.payout_bank_name) &&
+      (app?.payout_account_number || app?.customers?.payout_account_number),
+  )
+
   if (loading) return <Spinner label="Loading application workspace..." />
   if (error || !app) return <div className="p-6"><Alert tone="error">{error || 'Application not found.'}</Alert></div>
 
@@ -322,8 +331,13 @@ export default function ApplicationDetailPage() {
             <Button onClick={() => setTransitionTarget('ready_for_disbursement')}>Mark Ready for Disbursement</Button>
           )}
           {app.status === 'ready_for_disbursement' && (
-            <Button variant="primary" loading={disbursementLoading} disabled={disbursementLoading} onClick={handleDisburseLoan}>
-              Disburse Loan
+            <Button
+              variant="primary"
+              loading={disbursementLoading}
+              disabled={disbursementLoading || !hasPayoutAccount}
+              onClick={handleDisburseLoan}
+            >
+              Pay Now — Disburse Loan
             </Button>
           )}
         </div>
@@ -359,7 +373,10 @@ export default function ApplicationDetailPage() {
             : ''}
         </p>
 
-        {!app.payout_bank_name || !app.payout_account_number ? (
+        {!app.payout_bank_name &&
+        !app.payout_account_number &&
+        !app.customers?.payout_bank_name &&
+        !app.customers?.payout_account_number ? (
           <form onSubmit={handleSavePayoutDetails} className="grid grid-cols-1 sm:grid-cols-4 gap-4 pt-4">
             {payoutError && (
               <div className="col-span-4">
@@ -588,9 +605,9 @@ export default function ApplicationDetailPage() {
       <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">
         <div className="flex items-center justify-between gap-2">
           <div>
-            <h2 className="text-lg font-semibold text-navy-900">BVN Check &amp; Credit Bureau</h2>
+            <h2 className="text-lg font-semibold text-navy-900">BVN Check & Credit Bureau</h2>
             <p className="text-xs text-muted">
-              Run a ₦0 sandbox credit &amp; BVN check — no external API key required
+              Run a ₦0 sandbox credit & BVN check — no external API key required
               ({app.bvn || bvnInput ? '' : 'enter a BVN below to run it immediately'}).
             </p>
           </div>

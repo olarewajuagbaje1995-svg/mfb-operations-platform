@@ -184,7 +184,7 @@ export function PublicFooter() {
               className="font-medium !text-white/80 transition-colors hover:!text-[#FFD036]"
               style={{ color: '#EAF2FD' }}
             >
-              Terms &amp; Conditions
+              Terms & Conditions
             </Link>
           </div>
         </div>

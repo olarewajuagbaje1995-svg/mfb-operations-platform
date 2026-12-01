@@ -413,7 +413,7 @@ export default function ProductsPage() {
                     className="flex w-full items-center justify-center gap-2 rounded-2xl bg-[#FFD036] px-4 py-3.5 text-xs font-extrabold !text-[#061E45] shadow-md transition-all duration-200 hover:-translate-y-0.5 hover:bg-[#FFE066]"
                     style={{ color: '#061E45' }}
                   >
-                    <span>View Details &amp; Apply</span>
+                    <span>View Details & Apply</span>
                     <ArrowRight className="h-4 w-4" />
                   </Link>
                 </div>

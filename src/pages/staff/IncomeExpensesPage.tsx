@@ -113,7 +113,7 @@ export default function IncomeExpensesPage() {
     <div className="space-y-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div>
-          <h1 className="text-2xl font-bold text-navy-900">Income &amp; Expenses</h1>
+          <h1 className="text-2xl font-bold text-navy-900">Income & Expenses</h1>
           <p className="mt-1 text-sm text-muted">
             Expense tracking with status and category filtering. Amounts are in
             kobo; income from disbursements and repayments is posted through the

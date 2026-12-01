@@ -256,7 +256,7 @@ export default function SettingsPage() {
   return (
     <div className="space-y-10">
       <div>
-        <h1 className="text-2xl font-bold text-navy-900">Loan Products &amp; Rates</h1>
+        <h1 className="text-2xl font-bold text-navy-900">Loan Products & Rates</h1>
         <p className="mt-1 text-sm text-muted">Manage loan categories, products, interest rates, and repayment terms.</p>
       </div>
 

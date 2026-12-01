@@ -470,7 +470,7 @@ export default function MyLoans() {
           Loans & Applications Table (existing)
       ========================================= */}
       <div>
-        <h1 className="text-2xl font-bold text-navy-900">My Loans &amp; Applications</h1>
+        <h1 className="text-2xl font-bold text-navy-900">My Loans & Applications</h1>
         <p className="mt-1 text-sm text-muted">
           Your active and past loan accounts and applications. Rows are filtered to
           your account only — no other borrower's data is visible here. When a loan

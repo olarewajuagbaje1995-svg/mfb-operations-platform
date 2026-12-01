@@ -103,7 +103,7 @@ async function runTestMode(params: DisburseLoanParams): Promise<DisburseLoanResu
 async function runLiveMode(params: DisburseLoanParams): Promise<DisburseLoanResult> {
   const { data: { session } } = await supabase.auth.getSession()
   if (!session?.access_token) {
-    throw new Error('Authentication required to disburse a loan.')
+    throw new Error('Authentication required to disburse a loan — please sign in.')
   }
 
   try {
@@ -162,7 +162,7 @@ async function runLiveMode(params: DisburseLoanParams): Promise<DisburseLoanResu
 export async function disburseLoan(params: DisburseLoanParams): Promise<DisburseLoanResult> {
   const { data: { session } } = await supabase.auth.getSession()
   if (!session?.access_token) {
-    throw new Error('Authentication required to disburse a loan.')
+    throw new Error('Authentication required to disburse a loan — please sign in.')
   }
 
   if (DISBURSEMENT_MODE === 'live') {

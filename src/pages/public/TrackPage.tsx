@@ -307,7 +307,7 @@ export default function TrackPage() {
                 </div>
                 <div>
                   <h3 className="font-heading text-lg font-extrabold text-[#061E45]">
-                    Submitted Documents &amp; OCR Verification
+                    Submitted Documents & OCR Verification
                   </h3>
                   <p className="text-xs text-[#475467]">
                     Review the verification documents attached to your

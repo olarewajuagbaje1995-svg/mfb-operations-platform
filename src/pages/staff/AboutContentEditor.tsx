@@ -239,7 +239,7 @@ export function AboutContentEditor() {
       {/* Intro & Positioning */}
       <div className="space-y-4 border-b border-[#DCE5F1] pb-6">
         <h2 className="font-heading text-lg font-extrabold text-[#061E45]">
-          Company Overview &amp; Offerings
+          Company Overview & Offerings
         </h2>
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
