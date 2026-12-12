@@ -40,3 +40,13 @@ export function formatDate(value: string | Date | null | undefined): string {
   if (Number.isNaN(d.getTime())) return '—'
   return new Intl.DateTimeFormat('en-NG', { day: '2-digit', month: 'short', year: 'numeric' }).format(d)
 }
+
+// Responsibility: human-readable KYC status for the borrower profile.
+// customers.kyc_status is constrained to not_started / in_progress / complete / expired.
+export function formatKycStatus(kycStatus: string | null | undefined): string {
+  if (!kycStatus) return '—'
+  return kycStatus
+    .split('_')
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ')
+}

@@ -8,6 +8,7 @@
 // borrower's data is ever returned.
 //
 import { useEffect, useState } from 'react'
+import { Info } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '@/lib/supabase'
 import { useAuth } from '@/features/auth/useAuth'
@@ -15,8 +16,9 @@ import { DataTable, type Column } from '@/components/DataTable'
 import { Button } from '@/components/Button'
 import { Spinner, Alert, EmptyState } from '@/components/feedback'
 import { StatusBadge } from '@/components/StatusBadge'
-import { formatNairaFromKobo, formatDate } from '@/utils/format'
+import { formatNaira, formatNairaFromKobo, formatDate, formatKycStatus } from '@/utils/format'
 import type { ApplicationStatus } from '@/types/status'
+import { FINAL_STATUSES } from '@/types/status'
 import { processRepayment, initRepayment, verifyRepayment } from '@/services/banking/processRepaymentService'
 
 type LoanRow = {
@@ -32,6 +34,31 @@ type LoanRow = {
   disbursedAt: string | null
   created_at: string | null
   applicationId: string | null   // link to a loan application, when known
+}
+
+// Next step guidance for a borrower whose application has not yet reached a
+// final state and who has no disbursed loan account to repay against.
+function nextStepFor(status: string): string {
+  switch (status) {
+    case 'new_application':
+      return 'Submitted — waiting for review to begin.'
+    case 'initial_review':
+      return 'Under initial review by our team.'
+    case 'documents_required':
+      return 'Please upload the required documents to continue.'
+    case 'kyc_review':
+      return 'Your identity and documents are being verified. We will get back to you shortly.'
+    case 'credit_assessment':
+      return 'Your application is undergoing credit assessment.'
+    case 'awaiting_approval':
+      return 'Awaiting final approval before disbursement.'
+    case 'approved':
+      return 'Approved — awaiting disbursement to your payout account.'
+    case 'ready_for_disbursement':
+      return 'Ready for disbursement.'
+    default:
+      return 'Your application is being processed.'
+  }
 }
 
 export default function MyLoans() {
@@ -64,6 +91,15 @@ export default function MyLoans() {
     amount_outstanding_kobo: number | null
     total_paid_kobo: number | null
     disbursed_at: string | null
+    created_at: string | null
+  } | null>(null)
+  // Most recent non-final loan application with no disbursed loan account yet.
+  const [inProgressApplication, setInProgressApplication] = useState<{
+    id: string
+    reference: string | null
+    status: string
+    product_id: string | null
+    requested_amount: number | null
     created_at: string | null
   } | null>(null)
 
@@ -183,8 +219,22 @@ export default function MyLoans() {
             new Date(b.created_at ?? 0).getTime() - new Date(a.created_at ?? 0).getTime(),
         )[0]
 
+      // Most recent application that has not reached a final state and has no
+      // disbursed loan account yet. Shown in the details card so the borrower
+      // sees status, requested amount and next step instead of bare dashes.
+      const inProgressApplication = applications
+        .filter(
+          (a) =>
+            !FINAL_STATUSES.includes(a.status as ApplicationStatus) && a.status !== 'active_loan',
+        )
+        .sort(
+          (a, b) =>
+            new Date(b.created_at ?? 0).getTime() - new Date(a.created_at ?? 0).getTime(),
+        )[0]
+
       setLoans(rows)
       setCustomer(customerData ?? null)
+      setInProgressApplication(inProgressApplication ?? null)
       setActiveLoan(
         active
           ? {
@@ -436,7 +486,7 @@ export default function MyLoans() {
               <div>
                 <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">KYC Status</span>
                 <p className={`mt-0.5 font-semibold text-xs capitalize ${customer?.kyc_status === 'complete' ? 'text-[#166534]' : 'text-[#92400E]'}`}>
-                  {customer?.kyc_status || '—'}
+                  {formatKycStatus(customer?.kyc_status)}
                 </p>
               </div>
               <div>
@@ -474,6 +524,55 @@ export default function MyLoans() {
                 </div>
               </div>
             </div>
+
+            {/* Application-in-progress transparency: shown when there is no
+                disbursed loan account yet but an application is being processed. */}
+            {!activeLoan && inProgressApplication && (
+              <div className="mt-6 rounded-xl border border-[#DCE5F1] bg-[#F1F6FE]/60 p-5">
+                <div className="flex items-center gap-3 mb-3">
+                  <Info className="h-4 w-4 text-[#0B2F5B]" aria-hidden="true" />
+                  <h3 className="text-xs font-extrabold uppercase tracking-wider text-[#061E45]">
+                    Application in Progress
+                  </h3>
+                </div>
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-4 text-sm">
+                  <div>
+                    <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">
+                      Application
+                    </span>
+                    <p className="mt-0.5 font-mono text-xs font-bold text-navy-900">
+                      {inProgressApplication.reference ?? inProgressApplication.id}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">
+                      Status
+                    </span>
+                    <p className="mt-0.5">
+                      <StatusBadge status={inProgressApplication.status as ApplicationStatus} />
+                    </p>
+                  </div>
+                  <div>
+                    <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">
+                      Requested Amount
+                    </span>
+                    <p className="mt-0.5 font-semibold text-navy-900">
+                      {inProgressApplication.requested_amount != null
+                        ? formatNaira(inProgressApplication.requested_amount)
+                        : '—'}
+                    </p>
+                  </div>
+                  <div>
+                    <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">
+                      Next Step
+                    </span>
+                    <p className="mt-0.5 text-xs text-[#475467] leading-relaxed">
+                      {nextStepFor(inProgressApplication.status)}
+                    </p>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
         </div>
 
@@ -487,8 +586,9 @@ export default function MyLoans() {
               <h3 className="text-sm font-extrabold text-[#FFD036] uppercase tracking-wide">Repay Via Virtual Account</h3>
             </div>
             <p className="text-[11px] text-[#DCE5F1]/80 mb-4">
-              Transfer funds to this virtual account to repay your loan. Payments
-              are matched automatically to your active loan account.
+              {activeLoan
+                ? 'Transfer funds to this virtual account to repay your loan. Payments are matched automatically to your active loan account.'
+                : 'No active loan to repay yet. Your application is being processed — you can repay once your loan is disbursed.'}
             </p>
             <div className="flex items-center justify-between mb-4">
               <span className="text-xs font-medium text-[#DCE5F1]">Account Number</span>
@@ -504,9 +604,10 @@ export default function MyLoans() {
             </div>
             <Button
               type="button"
+              disabled={!activeLoan}
               onClick={() => { setPayNowAmount(''); setPayNowError(null); setPayNowSuccess(null); setPayNowCheckoutUrl(null); setPayNowPaymentReference(null); setPayNowAwaitingVerification(false); setPayNowOpen(true) }}
-              className="w-full rounded-xl bg-[#FFD036] px-4 py-2.5 text-sm font-extrabold !text-[#061E45] hover:bg-[#FFE066]"
-              style={{ color: '#061E45' }}
+              className={`w-full rounded-xl px-4 py-2.5 text-sm font-extrabold ${!activeLoan ? 'bg-[#DCE5F1] text-[#667085]' : '!text-[#061E45] bg-[#FFD036] hover:bg-[#FFE066]'}`}
+              style={!activeLoan ? undefined : { color: '#061E45' }}
             >
               Pay Now
             </Button>
