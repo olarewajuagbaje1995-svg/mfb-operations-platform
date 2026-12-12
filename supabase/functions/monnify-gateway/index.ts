@@ -112,7 +112,13 @@ async function getSupabaseUser(
         error: body?.error?.description || `Supabase auth failed (${res.status} ${res.statusText})`,
       }
     }
-    return { user: body?.user ?? null, error: null }
+    // Supabase /auth/v1/user returns the user object at the root
+    // ({ id, email, ... }), not nested under body.user or body.data/user.
+    const user = body?.id ? body : (body?.user ?? body?.data?.user ?? null)
+    if (!user || !Boolean(user?.id)) {
+      return { user: null, error: 'Supabase auth response missing user' }
+    }
+    return { user, error: null }
   } catch (err: any) {
     return { user: null, error: err?.message || 'Supabase auth request failed' }
   }
