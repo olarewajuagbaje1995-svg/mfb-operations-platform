@@ -36,6 +36,22 @@ type LoanRow = {
   applicationId: string | null   // link to a loan application, when known
 }
 
+// The borrower-facing "active loan" record. Prefer a loan_account (carries real
+// balance/disbursement data); fall back to a loan_application whose status is
+// `active_loan` when no loan account is visible yet.
+type ActiveLoan = {
+  id: string
+  loan_ref: string
+  status: string
+  product_id: string | null
+  productName: string | null
+  amount_outstanding_kobo: number | null
+  total_paid_kobo: number | null
+  disbursed_at: string | null
+  created_at: string | null
+  applicationId: string | null   // link to the loan application, when known
+}
+
 // Next step guidance for a borrower whose application has not yet reached a
 // final state and who has no disbursed loan account to repay against.
 function nextStepFor(status: string): string {
@@ -82,17 +98,10 @@ export default function MyLoans() {
     payout_account_verified: boolean | null
     full_name: string | null
   } | null>(null)
-  const [activeLoan, setActiveLoan] = useState<{
-    id: string
-    loan_ref: string
-    status: string
-    product_id: string | null
-    productName: string | null
-    amount_outstanding_kobo: number | null
-    total_paid_kobo: number | null
-    disbursed_at: string | null
-    created_at: string | null
-  } | null>(null)
+  const [activeLoan, setActiveLoan] = useState<ActiveLoan | null>(null)
+  // Payout verification: reflects the verified payout bank account on the
+  // application (preferred) or the customer profile.
+  const [payoutVerified, setPayoutVerified] = useState(false)
   // Most recent non-final loan application with no disbursed loan account yet.
   const [inProgressApplication, setInProgressApplication] = useState<{
     id: string
@@ -211,9 +220,20 @@ export default function MyLoans() {
         })
       }
 
-      // Active loan = most recent non-closed, non-failed account.
-      const active = accounts
-        .filter((a) => a.status !== 'closed' && a.status !== 'failed')
+      // Active loan account: disbursed and not in a terminal state.
+      const activeAccount = accounts
+        .filter((a) => !['closed', 'failed', 'paid_off'].includes(a.status))
+        .sort(
+          (a, b) =>
+            new Date(b.created_at ?? 0).getTime() - new Date(a.created_at ?? 0).getTime(),
+        )[0]
+
+      // Active application: the loan was activated at the application level
+      // (status `active_loan`). Used as a fallback when the borrower-facing
+      // loan account row isn't visible yet, so the card/sidebar never show bare
+      // dashes for a loan that is already active.
+      const activeApplication = applications
+        .filter((a) => a.status === 'active_loan')
         .sort(
           (a, b) =>
             new Date(b.created_at ?? 0).getTime() - new Date(a.created_at ?? 0).getTime(),
@@ -232,24 +252,89 @@ export default function MyLoans() {
             new Date(b.created_at ?? 0).getTime() - new Date(a.created_at ?? 0).getTime(),
         )[0]
 
+      // Payout verification reflects the verified payout bank account on the
+      // application (preferred), then the customer profile.
+      const appPayoutVerified =
+        activeApplication?.payout_account_verified ??
+        (activeAccount?.application_id != null
+          ? appById.get(activeAccount.application_id)?.payout_account_verified
+          : undefined) ??
+        false
+      const payoutVerified = customerData?.payout_account_verified ?? appPayoutVerified
+
+      // Build the unified active loan record. Prefer the loan account (carries
+      // real balance/disbursement data); fall back to the active application.
+      // Fall back missing fields to the linked application/disbursement record
+      // so no field shows a bare dash when data exists.
+      let activeLoan: ActiveLoan | null = null
+      if (activeAccount) {
+        activeLoan = {
+          id: activeAccount.id,
+          loan_ref: activeAccount.loan_ref,
+          status: activeAccount.status,
+          product_id: activeAccount.product_id ?? null,
+          productName: productName(activeAccount.product_id ?? null),
+          amount_outstanding_kobo: activeAccount.amount_outstanding_kobo ?? null,
+          total_paid_kobo: activeAccount.total_paid_kobo ?? null,
+          disbursed_at: activeAccount.disbursed_at || activeAccount.disbursed_on || null,
+          created_at: activeAccount.created_at ?? null,
+          applicationId: activeAccount.application_id ?? null,
+        }
+      } else if (activeApplication) {
+        activeLoan = {
+          id: activeApplication.id,
+          loan_ref: activeApplication.reference,
+          status: activeApplication.status,
+          product_id: activeApplication.product_id ?? null,
+          productName: productName(activeApplication.product_id ?? null),
+          amount_outstanding_kobo: null,
+          total_paid_kobo: null,
+          disbursed_at: null,
+          created_at: activeApplication.created_at ?? null,
+          applicationId: activeApplication.id,
+        }
+      }
+
+      if (activeLoan && activeLoan.applicationId) {
+        const app = appById.get(activeLoan.applicationId)
+        if (app) {
+          if (activeLoan.amount_outstanding_kobo == null && app.requested_amount != null) {
+            activeLoan.amount_outstanding_kobo = Number(app.requested_amount) * 100
+          }
+          if (!activeLoan.disbursed_at) {
+            activeLoan.disbursed_at = app.created_at ?? null
+          }
+        }
+      }
+      // An active loan with no recorded payments yet shows ₦0.00, not a dash.
+      if (activeLoan && activeLoan.total_paid_kobo == null) {
+        activeLoan.total_paid_kobo = 0
+      }
+
+      // Reflect the active loan's resolved balances/dates on its table row so
+      // the My Loans & Applications columns (product, disbursed at, total paid)
+      // fall back to the linked application/disbursement record.
+      if (activeLoan) {
+        rows.forEach((r) => {
+          const isActive = r.id === activeLoan.id || r.reference === activeLoan.loan_ref
+          if (!isActive) return
+          if (r.amount == null && activeLoan.amount_outstanding_kobo != null) {
+            r.amount = activeLoan.amount_outstanding_kobo
+          }
+          if (r.disbursedAt == null && activeLoan.disbursed_at) {
+            r.disbursedAt = activeLoan.disbursed_at
+          }
+          if (r.paid == null && activeLoan.total_paid_kobo != null) {
+            r.paid = activeLoan.total_paid_kobo
+          }
+        })
+      }
+
       setLoans(rows)
       setCustomer(customerData ?? null)
       setInProgressApplication(inProgressApplication ?? null)
-      setActiveLoan(
-        active
-          ? {
-              id: active.id,
-              loan_ref: active.loan_ref,
-              status: active.status,
-              product_id: active.product_id ?? null,
-              productName: productName(active.product_id ?? null),
-              amount_outstanding_kobo: active.amount_outstanding_kobo ?? null,
-              total_paid_kobo: active.total_paid_kobo ?? null,
-              disbursed_at: active.disbursed_at || active.disbursed_on || null,
-              created_at: active.created_at ?? null,
-            }
-          : null,
-      )
+      setPayoutVerified(payoutVerified)
+      setActiveLoan(activeLoan)
     } catch (err: any) {
       setError(err.message || 'Failed to load your loans and applications.')
     } finally {
@@ -518,8 +603,8 @@ export default function MyLoans() {
                 </div>
                 <div className="rounded-lg bg-white p-3 border border-[#0B2F5B]">
                   <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#0B2F5B]">Payout Verified</span>
-                  <p className={`mt-0.5 font-mono text-xs font-bold ${customer?.payout_account_verified ? 'text-[#166534]' : 'text-[#92400E]'}`}>
-                    {customer?.payout_account_verified ? 'Yes (Verified)' : 'No'}
+                  <p className={`mt-0.5 font-mono text-xs font-bold ${payoutVerified ? 'text-[#166534]' : 'text-[#92400E]'}`}>
+                    {payoutVerified ? 'Yes (Verified)' : 'No'}
                   </p>
                 </div>
               </div>
