@@ -17,6 +17,7 @@
 //   5. log the repayment to audit_trail
 // All writes are org-scoped and idempotent on idempotency_key.
 import { supabase } from '@/lib/supabase'
+import { env } from '@/lib/env'
 
 export interface ProcessRepaymentParams {
   loanAccountId?: string
@@ -320,7 +321,13 @@ export async function processRepayment(
 export async function initRepayment(
   params: InitRepaymentParams,
 ): Promise<InitRepaymentResult> {
-  const { data: { session } } = await supabase.auth.getSession()
+  let { data: { session } } = await supabase.auth.getSession()
+  if (!session?.access_token) {
+    // The access token may have expired — refresh it from the stored refresh
+    // token so the gateway call always carries a valid bearer token.
+    const { data: refreshed } = await supabase.auth.refreshSession().catch(() => ({ data: null }))
+    session = refreshed?.session ?? null
+  }
   if (!session?.access_token) {
     throw new Error('Authentication required to initialize repayment.')
   }
@@ -330,6 +337,7 @@ export async function initRepayment(
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${session.access_token}`,
+      apikey: env.supabasePublishableKey,
     },
     body: JSON.stringify({
       action: 'init_repayment',

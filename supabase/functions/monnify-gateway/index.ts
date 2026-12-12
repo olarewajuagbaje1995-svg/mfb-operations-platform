@@ -89,20 +89,28 @@ const PROVIDER = 'monnify'
 // fails with BOOT_ERROR (including OPTIONS preflight requests). Raw fetch has
 // no such top-level dependency, so the gateway always boots and CORS preflight
 // can answer 200 immediately.
-async function getSupabaseUser(accessToken: string): Promise<{ user: any | null; error: string | null }> {
+async function getSupabaseUser(
+  accessToken: string,
+  req: Request,
+): Promise<{ user: any | null; error: string | null }> {
   if (!SUPABASE_URL) return { user: null, error: 'SUPABASE_URL is not configured' }
   try {
     // Send `apikey` only when a valid key is configured. `SUPABASE_SERVICE_ROLE_KEY`
     // must be set manually as an Edge Function secret (it is not auto-injected), so
-    // fall back to `SUPABASE_ANON_KEY` (auto-injected) to avoid sending an empty
-    // `apikey` header which causes Supabase's API gateway to reject the request with 401.
+    // fall back to `SUPABASE_ANON_KEY` (auto-injected) and finally to the `apikey`
+    // header forwarded by the caller — an empty `apikey` header causes Supabase's
+    // API gateway to reject the request with 401 even when the bearer token is valid.
     const headers: Record<string, string> = { Authorization: `Bearer ${accessToken}` }
-    const apikey = SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY
+    let apikey = SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY
+    if (!apikey) apikey = req.headers.get('apikey') ?? ''
     if (apikey) headers['apikey'] = apikey
     const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers })
     const body = (await res.json().catch(() => ({}))) as any
     if (!res.ok) {
-      return { user: null, error: body?.error?.description || `Supabase auth failed (${res.status})` }
+      return {
+        user: null,
+        error: body?.error?.description || `Supabase auth failed (${res.status} ${res.statusText})`,
+      }
     }
     return { user: body?.user ?? null, error: null }
   } catch (err: any) {
@@ -598,9 +606,20 @@ serve(async (req) => {
 
   try {
     // Verify the caller's identity.
-    const { user, error: userError } = await getSupabaseUser(accessToken)
+    const { user, error: userError } = await getSupabaseUser(accessToken, req)
     if (userError || !user) {
-      return json({ ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: 'Authentication failed' }, 401, req)
+      return json(
+        {
+          ok: false,
+          provider: PROVIDER,
+          mode: GATEWAY_MODE,
+          action,
+          error: 'Authentication failed',
+          reason: userError ?? 'Supabase returned no user',
+        },
+        401,
+        req,
+      )
     }
 
     if (action === 'validate_account') {
