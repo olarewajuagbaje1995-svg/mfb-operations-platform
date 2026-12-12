@@ -4,9 +4,14 @@
 import { describe, expect, it, vi, beforeEach, afterEach } from 'vitest'
 import type { VerifyBankAndBvnParams } from './verifyBankAndBvnService'
 
-const { supabase, setSession, inserted } = vi.hoisted(() => {
+const { supabase, setSession, inserted, fetchMock } = vi.hoisted(() => {
   const inserted: any[] = []
   const session: { access_token: string | null; user: { id: string } | null } = { access_token: 'access-token-1', user: { id: 'user-1' } }
+  // Default fetch: network failure so the gateway path falls back to test mode.
+  const fetchMock = vi.fn<(input: any, init?: any) => Promise<any>>(async (_input: any, _init?: any) => {
+    const err: Error = new TypeError('Failed to fetch')
+    throw err
+  })
   return {
     session,
     supabase: {
@@ -34,6 +39,7 @@ const { supabase, setSession, inserted } = vi.hoisted(() => {
       session.user = s?.user ?? null
     },
     inserted,
+    fetchMock,
   }
 })
 
@@ -45,11 +51,13 @@ const originalProviderMode = import.meta.env.VITE_DISBURSEMENT_PROVIDER
 beforeEach(() => {
   setSession({ access_token: 'access-token-1', user: { id: 'user-1' } })
   inserted.length = 0
+  fetchMock.mockClear()
   // Default fetch: network failure so the gateway path falls back to test mode.
-  vi.stubGlobal('fetch', async () => {
+  fetchMock.mockImplementation(async () => {
     const err: Error = new TypeError('Failed to fetch')
     throw err
   })
+  vi.stubGlobal('fetch', fetchMock)
 })
 
 afterEach(() => {
@@ -93,6 +101,74 @@ describe('verifyBankAndBvn — Monnify gateway provider', () => {
     expect(result.bankCode).toBe('057')
     expect(result.status).toBe('verified')
     expect(result.verificationReference).toBe('VAL-REF-1')
+  })
+
+  it('runs verify_bvn via the gateway when a BVN is supplied and returns the match', async () => {
+    fetchMock.mockImplementation(async (_input: any, init?: any) => {
+      const body = init?.body ? JSON.parse(init.body) : {}
+      if (body.action === 'verify_bvn') {
+        return Promise.resolve({
+          ok: true,
+          json: async () => ({ ok: true, matched: true, reference: 'BVN-REF-1', raw: {} }),
+        } as any)
+      }
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({
+          ok: true,
+          provider: 'monnify',
+          mode: 'sandbox',
+          action: 'validate_account',
+          accountName: 'Adebayo Ogunlesi',
+          bankCode: '057',
+          reference: 'VAL-REF-1',
+          status: 'verified',
+          raw: {},
+        }),
+      } as any)
+    })
+    import.meta.env.VITE_DISBURSEMENT_PROVIDER = 'monnify'
+    vi.resetModules()
+    const { verifyBankAndBvn } = await import('./verifyBankAndBvnService')
+    const result = await verifyBankAndBvn(baseParams)
+
+    expect(result.provider).toBe('monnify')
+    expect(result.accountName).toBe('Adebayo Ogunlesi')
+    expect(result.bvnMatch).toBe(true)
+    expect(result.bvnMasked).toBe('***8901')
+    expect(result.verificationReference).toBe('VAL-REF-1')
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ body: expect.stringContaining('"action":"verify_bvn"') }),
+    )
+  })
+
+  it('falls back to test mode when validate_account succeeds but verify_bvn is unreachable', async () => {
+    fetchMock.mockImplementation(async (_input: any, init?: any) => {
+      const body = init?.body ? JSON.parse(init.body) : {}
+      if (body.action === 'verify_bvn') throw new TypeError('Failed to fetch')
+      return Promise.resolve({
+        ok: true,
+        json: async () => ({
+          ok: true,
+          provider: 'monnify',
+          mode: 'sandbox',
+          action: 'validate_account',
+          accountName: 'Adebayo Ogunlesi',
+          bankCode: '057',
+          reference: 'VAL-REF-1',
+          status: 'verified',
+          raw: {},
+        }),
+      } as any)
+    })
+    import.meta.env.VITE_DISBURSEMENT_PROVIDER = 'monnify'
+    vi.resetModules()
+    const { verifyBankAndBvn } = await import('./verifyBankAndBvnService')
+    const result = await verifyBankAndBvn(baseParams)
+
+    expect(result.provider).toBe('test_mode')
+    expect(result.verificationReference).toMatch(/^VERIFY-TEST-/)
   })
 
   it('falls back to test mode when the gateway is unreachable', async () => {

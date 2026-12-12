@@ -9,7 +9,7 @@ import { DataTable, type Column } from '@/components/DataTable'
 import { StatusBadge } from '@/components/StatusBadge'
 import { Button } from '@/components/Button'
 import { formatNaira, formatDate } from '@/utils/format'
-import type { ApplicationStatus } from '@/types/status'
+import { disbursementReadinessLabel, type ApplicationStatus } from '@/types/status'
 import SectionGuide from '@/components/SectionGuide'
 import { isValidBankCode } from '@/services/banking/bankDirectory'
 
@@ -129,9 +129,14 @@ export default function PipelinePage() {
       render: (r) => <span className="font-semibold text-navy-900">{formatNaira(r.requested_amount)}</span> 
     },
     { 
-      key: 'status', 
-      header: 'Status', 
-      render: (r) => <StatusBadge status={r.status as ApplicationStatus} /> 
+      key: 'status',
+      header: 'Status',
+      render: (r) => {
+        const status = r.status as ApplicationStatus
+        const label =
+          status === 'ready_for_disbursement' ? disbursementReadinessLabel() : undefined
+        return <StatusBadge status={status} label={label} />
+      },
     },
     {
       key: 'submitted_at',

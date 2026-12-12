@@ -77,6 +77,25 @@ async function runMonnifyValidateAccount(
     }
     if (!body.ok) return null
 
+    // Optional BVN-to-account-name match when a BVN was supplied. If the
+    // gateway cannot run the match, fall back so verification is never partial.
+    let bvnMatch: boolean | null = null
+    let bvnReference: string | null = null
+    if (params.bvn) {
+      const bvn = await runMonnifyVerifyBvn(
+        {
+          bvn: params.bvn,
+          accountNumber: params.accountNumber,
+          bankCode: params.bankCode,
+          accountName: body.accountName ?? '',
+        },
+        accessToken,
+      )
+      if (!bvn) return null
+      bvnMatch = bvn.matched ?? null
+      bvnReference = bvn.reference ?? null
+    }
+
     return {
       accountNumber: params.accountNumber,
       accountName: body.accountName ?? '',
@@ -84,13 +103,91 @@ async function runMonnifyValidateAccount(
       provider: 'monnify',
       verificationReference: body.reference ?? null,
       status: body.status ?? 'verified',
-      bvnMatch: null,
-      bvnMasked: null,
+      bvnMatch,
+      bvnMasked: params.bvn ? `***${String(params.bvn).slice(-4)}` : null,
       borrowerName: params.borrowerName ?? null,
     }
   } catch {
     return null
   }
+}
+
+/** Monnify sandbox-gateway BVN-to-account-name match (POST /api/v1/vas/bvn-details-match).
+ *  Returns null when the gateway is unreachable or declines the request so the
+ *  caller can fall back to test mode instead of returning a partial result. */
+async function runMonnifyVerifyBvn(
+  params: { bvn: string; accountNumber: string; bankCode: string; accountName: string },
+  accessToken: string,
+): Promise<{ matched: boolean | null; reference: string | null } | null> {
+  try {
+    const res = await fetch(MONNIFY_GATEWAY_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${accessToken}`,
+      },
+      body: JSON.stringify({
+        action: 'verify_bvn',
+        bvn: params.bvn,
+        account_number: params.accountNumber,
+        bank_code: params.bankCode,
+        account_name: params.accountName,
+      }),
+    })
+
+    if (!res.ok) return null
+    const body = (await res.json().catch(() => ({}))) as {
+      ok?: boolean
+      matched?: boolean
+      reference?: string
+    }
+    if (!body.ok) return null
+    return { matched: body.matched ?? null, reference: body.reference ?? null }
+  } catch {
+    return null
+  }
+}
+
+/** Persist a successful Monnify gateway verification in bank_account_verifications,
+ *  org-scoped like the test-mode fallback (see 0009 + 0010 columns). */
+async function recordMonnifyVerification(
+  userId: string,
+  params: VerifyBankAndBvnParams,
+  result: VerifyBankAndBvnResult,
+): Promise<void> {
+  const { data: members, error: membersErr } = await supabase
+    .from('organization_members')
+    .select('org_id')
+    .eq('user_id', userId)
+    .limit(1)
+  if (membersErr || !members?.[0]) {
+    throw new Error('Verification record failed: you are not a member of any organisation.')
+  }
+  const orgId = members[0].org_id
+  const now = NOW()
+
+  const { error } = await supabase.from('bank_account_verifications').insert({
+    org_id: orgId,
+    customer_id: null,
+    account_number: params.accountNumber,
+    account_name: result.accountName ?? null,
+    bank_code: params.bankCode,
+    provider: 'monnify',
+    verification_reference: result.verificationReference ?? null,
+    status: result.status,
+    verified_at: now,
+    created_at: now,
+    bvn: params.bvn ?? null,
+    bvn_hash: null,
+    bvn_last4: params.bvn ? String(params.bvn).slice(-4) : null,
+    match_score: result.bvnMatch != null ? (result.bvnMatch ? 1 : 0) : null,
+    verified: result.status === 'verified',
+    is_verified: result.status === 'verified',
+    error_message: null,
+    metadata: { mode: 'monnify', provider: 'monnify' },
+    raw_response: null,
+  })
+  if (error) throw new Error(`Verification record insert failed: ${error.message}`)
 }
 
 async function testModeFallback(
@@ -172,10 +269,14 @@ export async function verifyBankAndBvn(
   }
 
   // Monnify sandbox gateway: resolve the account via the monnify-gateway Edge
-  // Function and fall back to simulated test mode when it is unreachable.
+  // Function (validate_account, plus verify_bvn when a BVN was supplied) and
+  // fall back to simulated test mode when it is unreachable.
   if (USE_MONNIFY_GATEWAY) {
     const gatewayResult = await runMonnifyValidateAccount(params, session.access_token)
-    if (gatewayResult) return gatewayResult
+    if (gatewayResult) {
+      await recordMonnifyVerification(session.user.id, params, gatewayResult)
+      return gatewayResult
+    }
     console.warn(
       '[verifyBankAndBvn] Monnify gateway unavailable — falling back to test mode.',
     )

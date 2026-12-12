@@ -10,13 +10,15 @@ import {
   updateApplicationPayoutDetails,
 } from '@/services/staffApi'
 import { disburseLoan } from '@/services/banking/disbursementPayoutService'
+import { verifyBankAndBvn, type VerifyBankAndBvnResult } from '@/services/banking/verifyBankAndBvnService'
+import { supabase } from '@/lib/supabase'
 import { Spinner, Alert } from '@/components/feedback'
 import { Button } from '@/components/Button'
 import { StatusBadge } from '@/components/StatusBadge'
 import { formatNaira, formatNairaFromKobo, formatDate } from '@/utils/format'
 import { checkCreditBureau, type CreditBureauResult } from '@/services/banking/checkCreditBureauService'
 import { bankDirectory, findBankByCode } from '@/services/banking/bankDirectory'
-import type { ApplicationStatus } from '@/types/status'
+import { disbursementReadinessLabel, type ApplicationStatus } from '@/types/status'
 
 export default function ApplicationDetailPage() {
   const { id } = useParams<{ id: string }>()
@@ -58,8 +60,28 @@ export default function ApplicationDetailPage() {
   const [payoutUpdating, setPayoutUpdating] = useState(false)
   const [payoutError, setPayoutError] = useState<string | null>(null)
 
+  // Payout account verification (one-click verify / re-verify via monnify-gateway)
+  const [verifyingPayout, setVerifyingPayout] = useState(false)
+  const [payoutVerifyError, setPayoutVerifyError] = useState<string | null>(null)
+  const [payoutVerifyResult, setPayoutVerifyResult] = useState<VerifyBankAndBvnResult | null>(null)
+
   // BVN input (used when the application/customer has no BVN on file yet)
   const [bvnInput, setBvnInput] = useState('')
+
+  // Payout account on file (loan application takes precedence, customer record
+  // is the fallback). The bank name is resolved from the bank directory when
+  // only the bank code was saved, so a stored code never renders as `—`.
+  const payoutBankCode = app?.payout_bank_code ?? app?.customers?.payout_bank_code ?? ''
+  const payoutAccountNumber = app?.payout_account_number ?? app?.customers?.payout_account_number ?? ''
+  const payoutAccountHolder = app?.payout_account_name ?? app?.customers?.payout_account_name ?? ''
+  const resolvedPayoutBankName =
+    app?.payout_bank_name ??
+    (payoutBankCode ? findBankByCode(payoutBankCode)?.bankName : null) ??
+    app?.customers?.payout_bank_name ??
+    (app?.customers?.payout_bank_code ? findBankByCode(app.customers.payout_bank_code)?.bankName : null) ??
+    ''
+  const payoutVerified = Boolean(app?.payout_account_verified ?? app?.customers?.payout_account_verified)
+  const payoutComplete = Boolean(payoutBankCode && resolvedPayoutBankName && payoutAccountNumber && payoutAccountHolder)
 
   // Custom Centered Transition Modal State
   const [transitionTarget, setTransitionTarget] = useState<string | null>(null)
@@ -135,6 +157,51 @@ export default function ApplicationDetailPage() {
     }
   }
 
+  async function handleVerifyPayoutAccount() {
+    if (!id || !activeOrg || !app) return
+    if (!payoutBankCode || !payoutAccountNumber) {
+      setPayoutVerifyError('Payout bank code and account number are required before verification.')
+      return
+    }
+    setVerifyingPayout(true)
+    setPayoutVerifyError(null)
+    setPayoutVerifyResult(null)
+    try {
+      // Resolve the account-holder name via monnify-gateway validate_account
+      // (plus BVN-to-account match via verify_bvn when a BVN is on file).
+      const result = await verifyBankAndBvn({
+        accountNumber: payoutAccountNumber,
+        bankCode: payoutBankCode,
+        bvn: app.bvn ?? null,
+        borrowerName: payoutAccountHolder || app.full_name || null,
+      })
+      setPayoutVerifyResult(result)
+
+      // Persist the verified payout account on the application so the
+      // disbursement gate (and the Pay Now button) can proceed. Resolve the
+      // account-holder name from the gateway when it was not already on file.
+      const { error } = await supabase
+        .from('loan_applications')
+        .update({
+          payout_bank_code: payoutBankCode,
+          payout_bank_name: resolvedPayoutBankName || result.accountName || '',
+          payout_account_number: payoutAccountNumber,
+          payout_account_name: result.accountName || payoutAccountHolder || app.full_name || '',
+          payout_account_verified: true,
+          payout_verified_at: new Date().toISOString(),
+        })
+        .eq('id', app.id)
+        .eq('org_id', activeOrg.orgId)
+      if (error) throw error
+
+      await loadDetails()
+    } catch (err: any) {
+      setPayoutVerifyError(err.message || 'Payout account verification failed.')
+    } finally {
+      setVerifyingPayout(false)
+    }
+  }
+
   async function handleDisburseLoan() {
     if (!id || !activeOrg || !app) return
     if (
@@ -143,11 +210,12 @@ export default function ApplicationDetailPage() {
       )
     )
       return
-    const accountNumber = app.payout_account_number ?? app.customers?.payout_account_number
-    const bankName = app.payout_bank_name ?? app.customers?.payout_bank_name
-    const bankCode = app.payout_bank_code ?? app.customers?.payout_bank_code
-    if (!bankCode || !bankName || !accountNumber) {
+    if (!payoutComplete) {
       setDisbursementError('Payout bank account is not set. Save the bank, account number and account name in the Payout Account panel above, then disburse.')
+      return
+    }
+    if (!payoutVerified) {
+      setDisbursementError('Payout account is not verified. Verify the payout account via Monnify above, then disburse.')
       return
     }
     setDisbursementLoading(true)
@@ -158,9 +226,9 @@ export default function ApplicationDetailPage() {
         applicationId: app.id,
         orgId: activeOrg.orgId,
         amountKobo: Math.round(Number(app.requested_amount ?? 0) * 100),
-        beneficiaryBankCode: app.payout_bank_code ?? app.customers?.payout_bank_code ?? '',
-        beneficiaryAccountNumber: String(accountNumber),
-        beneficiaryAccountName: app.payout_account_name ?? app.customers?.payout_account_name ?? '',
+        beneficiaryBankCode: payoutBankCode,
+        beneficiaryAccountNumber: payoutAccountNumber,
+        beneficiaryAccountName: payoutAccountHolder,
         idempotencyKey: `disb-${app.id}-${Date.now()}`,
       })
       setDisbursementResult(result)
@@ -261,11 +329,7 @@ export default function ApplicationDetailPage() {
 
   // Payout account on file (loan application takes precedence, customer record
   // is the fallback). Required before the "Pay Now" disbursement trigger.
-  const hasPayoutAccount = Boolean(
-    (app?.payout_bank_code || app?.customers?.payout_bank_code) &&
-      (app?.payout_bank_name || app?.customers?.payout_bank_name) &&
-      (app?.payout_account_number || app?.customers?.payout_account_number),
-  )
+  // Bank name is resolved from the directory when only the code was saved.
 
   if (loading) return <Spinner label="Loading application workspace..." />
   if (error || !app) return <div className="p-6"><Alert tone="error">{error || 'Application not found.'}</Alert></div>
@@ -282,7 +346,10 @@ export default function ApplicationDetailPage() {
         <div>
           <div className="flex items-center gap-3">
             <h1 className="text-2xl font-bold text-navy-900">{app.full_name}</h1>
-            <StatusBadge status={app.status as ApplicationStatus} />
+            <StatusBadge
+              status={app.status as ApplicationStatus}
+              label={app.status === 'ready_for_disbursement' ? disbursementReadinessLabel() : undefined}
+            />
           </div>
           <p className="mt-1 font-mono text-xs text-muted">Reference: {app.reference} · Submitted on {formatDate(app.submitted_at)}</p>
         </div>
@@ -336,7 +403,7 @@ export default function ApplicationDetailPage() {
             <Button
               variant="primary"
               loading={disbursementLoading}
-              disabled={disbursementLoading || !hasPayoutAccount}
+              disabled={disbursementLoading || !payoutComplete || !payoutVerified}
               onClick={handleDisburseLoan}
             >
               Pay Now — Disburse Loan
@@ -368,9 +435,9 @@ export default function ApplicationDetailPage() {
         <div className="flex items-center justify-between">
           <h2 className="text-lg font-semibold text-navy-900">Payout Account</h2>
           <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium border ${
-            app.payout_account_verified ? 'bg-emerald-100 text-emerald-800 border-emerald-200' : 'bg-amber-100 text-amber-800 border-amber-200'
+            payoutVerified ? 'bg-emerald-100 text-emerald-800 border-emerald-200' : 'bg-amber-100 text-amber-800 border-amber-200'
           }`}>
-            {app.payout_account_verified ? 'Verified' : 'Unverified'}
+            {payoutVerified ? 'Verified' : 'Unverified'}
           </span>
         </div>
         <p className="text-sm text-muted">
@@ -380,10 +447,7 @@ export default function ApplicationDetailPage() {
             : ''}
         </p>
 
-        {!app.payout_bank_name &&
-        !app.payout_account_number &&
-        !app.customers?.payout_bank_name &&
-        !app.customers?.payout_account_number ? (
+        {!payoutComplete ? (
           <form onSubmit={handleSavePayoutDetails} className="grid grid-cols-1 sm:grid-cols-4 gap-4 pt-4">
             {payoutError && (
               <div className="col-span-4">
@@ -393,7 +457,7 @@ export default function ApplicationDetailPage() {
             <div className="col-span-4 sm:col-span-1">
               <label className="block text-xs font-medium text-slate-600 mb-1">Bank</label>
               <select
-                value={payoutBank}
+                value={payoutBank || payoutBankCode}
                 onChange={(e) => setPayoutBank(e.target.value)}
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-mono focus:outline-none focus:border-brand-600"
               >
@@ -410,7 +474,7 @@ export default function ApplicationDetailPage() {
               <input
                 type="tel"
                 maxLength={10}
-                value={payoutAccount}
+                value={payoutAccount || payoutAccountNumber}
                 onChange={(e) => setPayoutAccount(e.target.value)}
                 placeholder="0012345678"
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm font-mono focus:outline-none focus:border-brand-600"
@@ -419,7 +483,7 @@ export default function ApplicationDetailPage() {
             <div className="col-span-4 sm:col-span-2">
               <label className="block text-xs font-medium text-slate-600 mb-1">Account name</label>
               <input
-                value={payoutAccountName}
+                value={payoutAccountName || payoutAccountHolder}
                 onChange={(e) => setPayoutAccountName(e.target.value)}
                 placeholder="Adebayo Ogunlesi"
                 className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm focus:outline-none focus:border-brand-600"
@@ -432,34 +496,82 @@ export default function ApplicationDetailPage() {
             </div>
           </form>
         ) : (
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 text-sm">
-            <div>
-              <p className="text-xs text-muted">Bank</p>
-              <p className="font-semibold text-navy-900">
-                {app.payout_bank_name ?? app.customers?.payout_bank_name ?? '—'}
-              </p>
+          <>
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 text-sm">
+              <div>
+                <p className="text-xs text-muted">Bank</p>
+                <p className="font-semibold text-navy-900">
+                  {resolvedPayoutBankName || '—'}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-muted">Account number</p>
+                <p className="font-mono font-semibold text-navy-900">
+                  {payoutAccountNumber || '—'}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-muted">Account name</p>
+                <p className="font-semibold text-navy-900">
+                  {payoutAccountHolder || '—'}
+                </p>
+              </div>
+              <div>
+                <p className="text-xs text-muted">Status</p>
+                <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium border ${
+                  payoutVerified ? 'bg-emerald-100 text-emerald-800 border-emerald-200' : 'bg-amber-100 text-amber-800 border-amber-200'
+                }`}>
+                  {payoutVerified ? 'Verified' : 'Unverified — re-verify before disbursement'}
+                </span>
+              </div>
             </div>
-            <div>
-              <p className="text-xs text-muted">Account number</p>
-              <p className="font-mono font-semibold text-navy-900">
-                {app.payout_account_number ?? app.customers?.payout_account_number ?? '—'}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-muted">Account name</p>
-              <p className="font-semibold text-navy-900">
-                {app.payout_account_name ?? app.customers?.payout_account_name ?? '—'}
-              </p>
-            </div>
-            <div>
-              <p className="text-xs text-muted">Status</p>
-              <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium border ${
-                app.payout_account_verified ? 'bg-emerald-100 text-emerald-800 border-emerald-200' : 'bg-amber-100 text-amber-800 border-amber-200'
-              }`}>
-                {app.payout_account_verified ? 'Verified' : 'Unverified — re-verify before disbursement'}
-              </span>
-            </div>
-          </div>
+            {!payoutVerified && (
+              <div className="pt-4 border-t border-slate-100">
+                <p className="text-xs text-muted">
+                  Verify the payout account through Monnify (validate_account, plus BVN match when a BVN is
+                  on file) before Pay Now can disburse to it.
+                </p>
+                <Button
+                  variant="primary"
+                  loading={verifyingPayout}
+                  disabled={verifyingPayout}
+                  onClick={handleVerifyPayoutAccount}
+                >
+                  Verify payout account via Monnify
+                </Button>
+                {payoutVerifyError && <Alert tone="error">{payoutVerifyError}</Alert>}
+                {payoutVerifyResult && (
+                  <div className="mt-3 rounded-lg border border-slate-200 bg-white p-3 text-sm space-y-2">
+                    <p className="text-xs font-medium text-navy-900">Verification result</p>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-xs">
+                      <div>
+                        <span className="text-muted block">Provider</span>
+                        {payoutVerifyResult.provider}
+                      </div>
+                      <div>
+                        <span className="text-muted block">Status</span>
+                        {payoutVerifyResult.status}
+                      </div>
+                      <div>
+                        <span className="text-muted block">Mode</span>
+                        {payoutVerifyResult.provider === 'monnify' ? 'sandbox' : 'test'}
+                      </div>
+                    </div>
+                    {payoutVerifyResult.bvnMatch !== null && (
+                      <p className="text-xs">
+                        {payoutVerifyResult.bvnMatch
+                          ? 'BVN matches the account-holder name.'
+                          : 'BVN does not match the account-holder name — review before disbursing.'}
+                      </p>
+                    )}
+                    {payoutVerifyResult.verificationReference && (
+                      <p className="text-xs text-muted font-mono">{payoutVerifyResult.verificationReference}</p>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
+          </>
         )}
       </section>
 

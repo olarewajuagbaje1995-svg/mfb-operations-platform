@@ -17,10 +17,13 @@ const COLOURS: Record<ApplicationStatus, string> = {
 }
 
 // Responsibility: consistent coloured label for an application status.
-export function StatusBadge({ status }: { status: ApplicationStatus }) {
+// An optional `label` override lets callers show provider-aware status text
+// (e.g. "Ready for Monnify Disbursement (sandbox)") without changing the
+// underlying status value or its colour.
+export function StatusBadge({ status, label }: { status: ApplicationStatus; label?: string }) {
   return (
     <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${COLOURS[status]}`}>
-      {STATUS_LABELS[status]}
+      {label ?? STATUS_LABELS[status]}
     </span>
   )
 }
