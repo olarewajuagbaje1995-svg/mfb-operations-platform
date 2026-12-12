@@ -332,6 +332,12 @@ export async function initRepayment(
     throw new Error('Authentication required to initialize repayment.')
   }
 
+  // Never send null customer fields to the gateway: fall back to the session
+  // user's email, then to the email prefix / 'Borrower' for the name.
+  const sessionEmail = session.user?.email ?? ''
+  const customerEmail = params.customerEmail || sessionEmail || ''
+  const customerName = params.customerName || (customerEmail ? customerEmail.split('@')[0] : '') || 'Borrower'
+
   const res = await fetch(MONNIFY_GATEWAY_URL, {
     method: 'POST',
     headers: {
@@ -342,8 +348,8 @@ export async function initRepayment(
     body: JSON.stringify({
       action: 'init_repayment',
       amount: Math.round(params.amountKobo / 100), // kobo → Naira
-      customer_email: params.customerEmail,
-      customer_name: params.customerName,
+      customer_email: customerEmail,
+      customer_name: customerName,
       payment_reference: params.paymentReference,
       payment_description: params.paymentDescription ?? `Loan repayment ${params.paymentReference}`,
     }),

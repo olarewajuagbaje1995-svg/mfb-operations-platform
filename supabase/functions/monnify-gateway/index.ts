@@ -452,9 +452,14 @@ async function monnifyInitTransaction(
     customerName: string
     paymentReference: string
     paymentDescription: string
+    contractCode?: string
+    redirectUrl?: string
   },
 ): Promise<{ ok: boolean; paymentReference?: string; checkoutUrl?: string; raw?: unknown; error?: string; diagnostic?: Record<string, unknown> }> {
-  if (!MONNIFY_CONTRACT_CODE) return { ok: false, error: 'MONNIFY_CONTRACT_CODE is not configured' }
+  // Fall back to the Edge Function secret so init-transaction never lacks a
+  // contract code (Monnify rejects null contractCode / currencyCode).
+  const contractCode = params.contractCode ?? MONNIFY_CONTRACT_CODE
+  if (!contractCode) return { ok: false, error: 'MONNIFY_CONTRACT_CODE is not configured' }
   const auth = await monnifyAccessToken(fetch)
   if (!auth.token) return { ok: false, error: auth.error, diagnostic: auth.diagnostic }
   try {
@@ -462,13 +467,14 @@ async function monnifyInitTransaction(
       method: 'POST',
       headers: monnifyHeaders(auth.token),
       body: JSON.stringify({
-        amount: params.amount, // NGN
-        customerEmail: params.customerEmail,
-        customerName: params.customerName,
-        paymentReference: params.paymentReference,
-        paymentDescription: params.paymentDescription,
-        currency: 'NGN',
-        contractCode: MONNIFY_CONTRACT_CODE,
+        amount: Math.round(params.amount), // NGN
+        customerName: params.customerName ?? 'Borrower',
+        customerEmail: params.customerEmail ?? '',
+        paymentReference: params.paymentReference ?? `REPAY-${crypto.randomUUID()}`,
+        paymentDescription: params.paymentDescription ?? `Repayment ${params.paymentReference ?? ''}`,
+        currencyCode: 'NGN',
+        contractCode,
+        ...(params.redirectUrl ? { redirectUrl: params.redirectUrl } : {}),
         incomeSplit: [
           {
             entityId: MONNIFY_WALLET_ACCOUNT,
@@ -483,6 +489,7 @@ async function monnifyInitTransaction(
       return {
         ok: false,
         error: body?.responseMessage || `Init transaction failed (${res.status})`,
+        responseMessage: body?.responseMessage ?? null,
         raw: body,
       }
     }
@@ -794,10 +801,16 @@ serve(async (req) => {
     }
 
     if (action === 'init_repayment') {
-      const { amount, customer_email: customerEmail, customer_name: customerName, payment_reference: paymentReference, payment_description: paymentDescription } = body
+      const { amount, customer_email: bodyCustomerEmail, customer_name: bodyCustomerName, payment_reference: paymentReference, payment_description: paymentDescription } = body
       if (!amount || amount <= 0) {
         return json({ ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: 'A positive amount is required' }, 400, req)
       }
+      // Fall back to the authenticated user's profile so Monnify never receives
+      // null customer fields: name falls back to the email prefix, then 'Borrower'.
+      const userEmail = user?.email ?? ''
+      const customerEmail = bodyCustomerEmail || userEmail || ''
+      const nameFromEmail = customerEmail ? customerEmail.split('@')[0] : ''
+      const customerName = bodyCustomerName || (nameFromEmail ? nameFromEmail : 'Borrower')
       if (!customerEmail || !customerName || !paymentReference) {
         return json(
           { ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: 'customer_email, customer_name and payment_reference are required' },
@@ -805,12 +818,16 @@ serve(async (req) => {
           req,
         )
       }
+      // Monnify redirects the borrower back to the loans page after payment.
+      const origin = req.headers.get('Origin') ?? ''
+      const redirectUrl = origin ? `${origin.replace(/\/+$/, '')}/borrower/loans` : undefined
       const result = await monnifyInitTransaction(globalThis.fetch, {
         amount: Math.round(amount),
         customerEmail,
         customerName,
         paymentReference,
         paymentDescription: paymentDescription ?? `Repayment ${paymentReference}`,
+        redirectUrl,
       })
       if (!result.ok) {
         return json(
@@ -820,6 +837,7 @@ serve(async (req) => {
             mode: GATEWAY_MODE,
             action,
             error: result.error || 'Monnify could not initialize the repayment transaction.',
+            responseMessage: result.raw?.responseMessage ?? null,
             ...(result.diagnostic ? { diagnostic: result.diagnostic } : {}),
             raw: result.raw,
           },
