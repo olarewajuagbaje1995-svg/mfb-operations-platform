@@ -34,7 +34,6 @@
 // never a replacement — so the production Vercel origin is never dropped.
 
 import { serve } from 'https://deno.land/std@0.223.0/http/server.ts'
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
 
 const DEFAULT_ORIGINS = [
   'https://mfb-operations-platform-e6od.vercel.app',
@@ -83,10 +82,29 @@ const MONNIFY_WALLET_ACCOUNT = cleanEnv(Deno.env.get('MONNIFY_WALLET_ACCOUNT')) 
 const GATEWAY_MODE = /sandbox/i.test(MONNIFY_BASE_URL) ? 'sandbox' : 'live'
 const PROVIDER = 'monnify'
 
-function supabaseAdmin() {
-  return createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
-    auth: { persistSession: false, autoRefreshToken: false },
-  })
+// Verify a Supabase session token directly against the Auth API using raw
+// fetch. This avoids loading @supabase/supabase-js via esm.sh at boot — if
+// that remote module is unreachable or fails to evaluate, the whole function
+// fails with BOOT_ERROR (including OPTIONS preflight requests). Raw fetch has
+// no such top-level dependency, so the gateway always boots and CORS preflight
+// can answer 200 immediately.
+async function getSupabaseUser(accessToken: string): Promise<{ user: any | null; error: string | null }> {
+  if (!SUPABASE_URL) return { user: null, error: 'SUPABASE_URL is not configured' }
+  try {
+    const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        apikey: SUPABASE_SERVICE_ROLE_KEY,
+      },
+    })
+    const body = (await res.json().catch(() => ({}))) as any
+    if (!res.ok) {
+      return { user: null, error: body?.error?.description || `Supabase auth failed (${res.status})` }
+    }
+    return { user: body?.user ?? null, error: null }
+  } catch (err: any) {
+    return { user: null, error: err?.message || 'Supabase auth request failed' }
+  }
 }
 
 function corsHeaders(request: Request): Record<string, string> {
@@ -577,8 +595,7 @@ serve(async (req) => {
 
   try {
     // Verify the caller's identity.
-    const admin = supabaseAdmin()
-    const { data: { user }, error: userError } = await admin.auth.getUser(accessToken)
+    const { user, error: userError } = await getSupabaseUser(accessToken)
     if (userError || !user) {
       return json({ ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: 'Authentication failed' }, 401, req)
     }
