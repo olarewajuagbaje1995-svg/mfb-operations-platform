@@ -687,7 +687,7 @@ serve(async (req) => {
         )
       }
       const status = String(result.status ?? '')
-      const reference = result.reference ?? reference
+      const transferReference = result.reference ?? reference
       // Sandbox 2FA gate: Monnify emails an OTP to the registered email and the
       // transfer lands in PENDING_AUTHORIZATION. Return 200 (with the plain
       // string transfer reference) so the frontend can present the OTP entry UI
@@ -702,7 +702,7 @@ serve(async (req) => {
             mode: GATEWAY_MODE,
             action: 'disburse',
             status: 'PENDING_AUTHORIZATION',
-            reference,
+            transferReference,
             message: 'OTP sent to registered Monnify email. Enter OTP below to complete disbursement.',
             raw: result.raw,
           },
@@ -716,7 +716,7 @@ serve(async (req) => {
           provider: PROVIDER,
           mode: GATEWAY_MODE,
           action: 'disburse',
-          reference,
+          transferReference,
           status: status === '' ? 'pending' : status,
           raw: result.raw,
         },
