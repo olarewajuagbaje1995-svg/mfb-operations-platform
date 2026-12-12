@@ -52,6 +52,7 @@ const ALLOWED_ORIGINS = [...DEFAULT_ORIGINS, ...ENV_ORIGINS]
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
+const SUPABASE_ANON_KEY = Deno.env.get('SUPABASE_ANON_KEY') ?? ''
 
 // Read an Edge Function secret/config and normalize it:
 //   * trim surrounding whitespace/newlines
@@ -91,12 +92,14 @@ const PROVIDER = 'monnify'
 async function getSupabaseUser(accessToken: string): Promise<{ user: any | null; error: string | null }> {
   if (!SUPABASE_URL) return { user: null, error: 'SUPABASE_URL is not configured' }
   try {
-    const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, {
-      headers: {
-        Authorization: `Bearer ${accessToken}`,
-        apikey: SUPABASE_SERVICE_ROLE_KEY,
-      },
-    })
+    // Send `apikey` only when a valid key is configured. `SUPABASE_SERVICE_ROLE_KEY`
+    // must be set manually as an Edge Function secret (it is not auto-injected), so
+    // fall back to `SUPABASE_ANON_KEY` (auto-injected) to avoid sending an empty
+    // `apikey` header which causes Supabase's API gateway to reject the request with 401.
+    const headers: Record<string, string> = { Authorization: `Bearer ${accessToken}` }
+    const apikey = SUPABASE_SERVICE_ROLE_KEY || SUPABASE_ANON_KEY
+    if (apikey) headers['apikey'] = apikey
+    const res = await fetch(`${SUPABASE_URL}/auth/v1/user`, { headers })
     const body = (await res.json().catch(() => ({}))) as any
     if (!res.ok) {
       return { user: null, error: body?.error?.description || `Supabase auth failed (${res.status})` }
