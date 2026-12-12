@@ -402,6 +402,7 @@ export default function MyLoans() {
 
       const result = await processRepayment({
         loanAccountId: activeLoan.id,
+        applicationId: activeLoan.applicationId ?? undefined,
         amountKobo,
         reference,
         paymentMethod: 'virtual_account',
@@ -420,6 +421,42 @@ export default function MyLoans() {
     }
   }
 
+  // Record a verified repayment against the active loan and refresh the view so
+  // the outstanding balance / total paid reflect the recorded repayment.
+  async function recordRepayment(params: {
+    reference: string
+    amountKobo: number
+  }): Promise<boolean> {
+    if (!activeLoan) {
+      setPayNowError('No active loan to record the repayment against.')
+      return false
+    }
+    setPayNowProcessing(true)
+    setPayNowError(null)
+    try {
+      const result = await processRepayment({
+        loanAccountId: activeLoan.id,
+        applicationId: activeLoan.applicationId ?? undefined,
+        amountKobo: params.amountKobo,
+        reference: params.reference,
+        paymentMethod: 'online_provider',
+      })
+      setPayNowSuccess({ message: result.message, newBalanceKobo: result.newBalanceKobo })
+      setPayNowAmount('')
+      setPayNowCheckoutUrl(null)
+      setPayNowPaymentReference(null)
+      setPayNowAwaitingVerification(false)
+      // Refresh to reflect updated balance.
+      await reload()
+      return true
+    } catch (err: any) {
+      setPayNowError(err.message || 'Repayment recording failed. Please try again.')
+      return false
+    } finally {
+      setPayNowProcessing(false)
+    }
+  }
+
   async function handleVerifyPayment() {
     if (!payNowPaymentReference || !activeLoan) return
 
@@ -434,32 +471,54 @@ export default function MyLoans() {
 
       if (!verifyResult.ok || verifyResult.status !== 'success') {
         setPayNowError(`Payment verification failed: ${verifyResult.status ?? 'unknown status'}.`)
-        setPayNowProcessing(false)
         return
       }
 
       // Step 2: Record the repayment via processRepaymentService.
       const amountKobo = Number(payNowAmount) * 100
-      const result = await processRepayment({
-        loanAccountId: activeLoan.id,
-        amountKobo,
-        reference: payNowPaymentReference,
-        paymentMethod: 'online_provider',
-      })
-
-      setPayNowSuccess({ message: result.message, newBalanceKobo: result.newBalanceKobo })
-      setPayNowAmount('')
-      setPayNowCheckoutUrl(null)
-      setPayNowPaymentReference(null)
-      setPayNowAwaitingVerification(false)
-      // Refresh to reflect updated balance.
-      await reload()
+      await recordRepayment({ reference: payNowPaymentReference, amountKobo })
     } catch (err: any) {
       setPayNowError(err.message || 'Repayment verification failed. Please try again.')
     } finally {
       setPayNowProcessing(false)
     }
   }
+
+  // Auto-verify a repayment when Monnify redirects back to the loans page with
+  // ?paymentReference=... (the redirectUrl set on init-transaction). Clears the
+  // query string so refreshing the page does not re-verify the same payment.
+  useEffect(() => {
+    let didVerify = false
+    const verifyRedirectPayment = async () => {
+      if (didVerify) return
+      const params = new URLSearchParams(window.location.search)
+      const paymentReference = params.get('paymentReference')
+      if (!paymentReference) return
+      didVerify = true
+      window.history.replaceState({}, document.title, window.location.pathname)
+      setPayNowProcessing(true)
+      setPayNowError(null)
+      try {
+        const verifyResult = await verifyRepayment({ transactionReference: paymentReference })
+        if (!verifyResult.ok || verifyResult.status !== 'success') {
+          setPayNowError(`Payment verification failed: ${verifyResult.status ?? 'unknown status'}.`)
+          return
+        }
+        // Monnify reports amounts in Naira; processRepayment expects kobo.
+        const amountKobo = Math.round(Number(verifyResult.amount ?? 0) * 100)
+        if (amountKobo <= 0) {
+          setPayNowError('Could not determine the paid amount from Monnify.')
+          return
+        }
+        await recordRepayment({ reference: paymentReference, amountKobo })
+      } catch (err: any) {
+        setPayNowError(err.message || 'Redirect payment verification failed.')
+      } finally {
+        setPayNowProcessing(false)
+      }
+    }
+    verifyRedirectPayment()
+  }, [])
 
   if (loading) return <Spinner label="Loading your loans and applications…" />
   if (error) return <Alert tone="error">{error}</Alert>

@@ -102,11 +102,22 @@ async function testModeFallback(
   if (!loanAccountId) throw new Error('Repayment failed: no loan account specified.')
 
   // Resolve the loan account + organisation so all writes stay org-scoped.
-  const { data: account, error: acctErr } = await supabase
+  // Prefer an exact id match, but fall back to matching by application_id so a
+  // repayment against an active_loan application still lands on its loan
+  // account (the active loan may be exposed as an application rather than a
+  // visible loan_account row).
+  let { data: account, error: acctErr } = await supabase
     .from('loan_accounts')
     .select('id, org_id, amount_outstanding_kobo, total_paid_kobo')
     .eq('id', loanAccountId)
     .maybeSingle()
+  if ((!account || acctErr) && applicationId) {
+    ;({ data: account, error: acctErr } = await supabase
+      .from('loan_accounts')
+      .select('id, org_id, amount_outstanding_kobo, total_paid_kobo')
+      .eq('application_id', applicationId)
+      .maybeSingle())
+  }
   if (acctErr || !account) {
     throw new Error('Repayment failed: loan account not found or not visible to you.')
   }

@@ -157,6 +157,26 @@ function unwrapMonnify(body: any): any {
   return body?.responseBody ?? body?.response ?? body ?? {}
 }
 
+// Map Monnify's raw transaction payment status to a canonical value the portal
+// can rely on: 'success' / 'failed' / 'pending'. Monnify may report a paid
+// transaction as 'PAID' (or 'SUCCESS'), which is not the 'success' the
+// frontend verifies against, so normalization prevents a real payment from
+// being reported as a verification failure.
+function normalizePaymentStatus(status: string | null): string | null {
+  if (!status) return null
+  const s = String(status).trim().toLowerCase()
+  if (s === 'success' || s === 'paid' || s === 'successful' || s === 'completed') {
+    return 'success'
+  }
+  if (s === 'failed' || s === 'fail' || s === 'declined' || s === 'reversed') {
+    return 'failed'
+  }
+  if (s === 'pending' || s === 'initiated' || s === 'processing') {
+    return 'pending'
+  }
+  return s
+}
+
 // Safe, secret-free diagnostics for a failed Monnify auth attempt.
 // Includes presence, prefix, length and target URL only — never secret values.
 function monnifyAuthDiagnostic(): Record<string, unknown> {
@@ -528,7 +548,7 @@ async function monnifyVerifyTransaction(
     const data = unwrapMonnify(body)
     return {
       ok: true,
-      status: data.paymentStatus ?? data.status ?? null,
+      status: normalizePaymentStatus(data.paymentStatus ?? data.status),
       amount: data.amountPaid ?? data.amount ?? null,
       raw: body,
     }
