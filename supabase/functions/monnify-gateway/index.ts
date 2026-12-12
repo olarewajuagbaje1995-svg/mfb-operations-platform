@@ -50,11 +50,30 @@ const ALLOWED_ORIGINS = ENV_ORIGINS.length > 0 ? ENV_ORIGINS : DEFAULT_ORIGINS
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
 
-const MONNIFY_API_KEY = Deno.env.get('MONNIFY_API_KEY') ?? ''
-const MONNIFY_SECRET_KEY = Deno.env.get('MONNIFY_SECRET_KEY') ?? ''
-const MONNIFY_CONTRACT_CODE = Deno.env.get('MONNIFY_CONTRACT_CODE') ?? ''
-const MONNIFY_BASE_URL = Deno.env.get('MONNIFY_BASE_URL') ?? 'https://sandbox.monnify.com'
-const MONNIFY_WALLET_ACCOUNT = Deno.env.get('MONNIFY_WALLET_ACCOUNT') ?? '3982632897'
+// Read an Edge Function secret/config and normalize it:
+//   * trim surrounding whitespace/newlines
+//   * strip a single pair of accidental wrapping quotes ("..." or '...')
+// Secrets pasted into the Supabase Dashboard or set via `supabase secrets set`
+// can arrive wrapped in quotes or with trailing whitespace, which silently
+// corrupts base64(apiKey:secretKey) and makes Monnify reject the credentials.
+function cleanEnv(value: string | undefined): string {
+  if (!value) return ''
+  let v = value.trim()
+  if (v.length >= 2) {
+    const first = v[0]
+    const last = v[v.length - 1]
+    if ((first === '"' && last === '"') || (first === "'" && last === "'")) {
+      v = v.slice(1, -1).trim()
+    }
+  }
+  return v
+}
+
+const MONNIFY_API_KEY = cleanEnv(Deno.env.get('MONNIFY_API_KEY'))
+const MONNIFY_SECRET_KEY = cleanEnv(Deno.env.get('MONNIFY_SECRET_KEY'))
+const MONNIFY_CONTRACT_CODE = cleanEnv(Deno.env.get('MONNIFY_CONTRACT_CODE'))
+const MONNIFY_BASE_URL = cleanEnv(Deno.env.get('MONNIFY_BASE_URL')) || 'https://sandbox.monnify.com'
+const MONNIFY_WALLET_ACCOUNT = cleanEnv(Deno.env.get('MONNIFY_WALLET_ACCOUNT')) || '3982632897'
 
 // Derived from the configured base URL so callers can tell sandbox from live.
 const GATEWAY_MODE = /sandbox/i.test(MONNIFY_BASE_URL) ? 'sandbox' : 'live'
@@ -98,12 +117,31 @@ function unwrapMonnify(body: any): any {
   return body?.responseBody ?? body?.response ?? body ?? {}
 }
 
+// Safe, secret-free diagnostics for a failed Monnify auth attempt.
+// Includes presence, prefix, length and target URL only — never secret values.
+function monnifyAuthDiagnostic(): Record<string, unknown> {
+  return {
+    baseUrl: MONNIFY_BASE_URL || 'https://sandbox.monnify.com (default)',
+    mode: GATEWAY_MODE,
+    apiKeyPresent: !!MONNIFY_API_KEY,
+    apiKeyPrefix: MONNIFY_API_KEY ? `${MONNIFY_API_KEY.slice(0, 8)}…` : null,
+    apiKeyLength: MONNIFY_API_KEY.length,
+    secretKeyPresent: !!MONNIFY_SECRET_KEY,
+    secretKeyLength: MONNIFY_SECRET_KEY.length,
+  }
+}
+
 // Monnify authentication: Basic auth over apiKey:secretKey.
 async function monnifyAccessToken(
   fetch: typeof globalThis.fetch,
-): Promise<{ token: string | null; error?: string }> {
+): Promise<{
+  token: string | null
+  error?: string
+  diagnostic?: Record<string, unknown>
+  raw?: any
+}> {
   if (!MONNIFY_API_KEY || !MONNIFY_SECRET_KEY) {
-    return { token: null, error: 'Missing MONNIFY_API_KEY or MONNIFY_SECRET_KEY' }
+    return { token: null, error: 'Missing MONNIFY_API_KEY or MONNIFY_SECRET_KEY', diagnostic: monnifyAuthDiagnostic() }
   }
   try {
     const res = await fetch(`${MONNIFY_BASE_URL}/api/v1/auth/login`, {
@@ -118,14 +156,21 @@ async function monnifyAccessToken(
       return {
         token: null,
         error: body?.responseMessage || `Monnify auth failed (${res.status})`,
+        diagnostic: monnifyAuthDiagnostic(),
         raw: body,
       }
     }
     const data = unwrapMonnify(body)
     const token = data.accessToken ?? data.access_token ?? body.accessToken ?? null
-    return token ? { token } : { token: null, error: 'Monnify auth response missing accessToken' }
+    return token
+      ? { token }
+      : { token: null, error: 'Monnify auth response missing accessToken', diagnostic: monnifyAuthDiagnostic() }
   } catch (err: any) {
-    return { token: null, error: err?.message || 'Monnify auth network error' }
+    return {
+      token: null,
+      error: err?.message || 'Monnify auth network error',
+      diagnostic: monnifyAuthDiagnostic(),
+    }
   }
 }
 
@@ -134,9 +179,9 @@ async function validateAccount(
   fetch: typeof globalThis.fetch,
   accountNumber: string,
   bankCode: string,
-): Promise<{ ok: boolean; accountName?: string; reference?: string; raw?: unknown; error?: string }> {
+): Promise<{ ok: boolean; accountName?: string; reference?: string; raw?: unknown; error?: string; diagnostic?: Record<string, unknown> }> {
   const auth = await monnifyAccessToken(fetch)
-  if (!auth.token) return { ok: false, error: auth.error }
+  if (!auth.token) return { ok: false, error: auth.error, diagnostic: auth.diagnostic }
   try {
     const res = await fetch(
       `${MONNIFY_BASE_URL}/api/v2/disbursements/account/validate?accountNumber=${encodeURIComponent(accountNumber)}&bankCode=${encodeURIComponent(bankCode)}`,
@@ -173,10 +218,10 @@ async function monnifyDisburse(
     destinationAccountNumber: string
     destinationAccountName: string
   },
-): Promise<{ ok: boolean; reference?: string; status?: string; raw?: unknown; error?: string }> {
+): Promise<{ ok: boolean; reference?: string; status?: string; raw?: unknown; error?: string; diagnostic?: Record<string, unknown> }> {
   if (!MONNIFY_WALLET_ACCOUNT) return { ok: false, error: 'MONNIFY_WALLET_ACCOUNT is not configured' }
   const auth = await monnifyAccessToken(fetch)
-  if (!auth.token) return { ok: false, error: auth.error }
+  if (!auth.token) return { ok: false, error: auth.error, diagnostic: auth.diagnostic }
   try {
     const res = await fetch(`${MONNIFY_BASE_URL}/api/v2/disbursements/single`, {
       method: 'POST',
@@ -221,9 +266,9 @@ async function monnifyVerifyBvn(
     bankCode: string
     accountName: string
   },
-): Promise<{ ok: boolean; matched?: boolean; reference?: string; raw?: unknown; error?: string }> {
+): Promise<{ ok: boolean; matched?: boolean; reference?: string; raw?: unknown; error?: string; diagnostic?: Record<string, unknown> }> {
   const auth = await monnifyAccessToken(fetch)
-  if (!auth.token) return { ok: false, error: auth.error }
+  if (!auth.token) return { ok: false, error: auth.error, diagnostic: auth.diagnostic }
   try {
     const res = await fetch(`${MONNIFY_BASE_URL}/api/v1/vas/bvn-details-match`, {
       method: 'POST',
@@ -265,10 +310,10 @@ async function monnifyInitTransaction(
     paymentReference: string
     paymentDescription: string
   },
-): Promise<{ ok: boolean; paymentReference?: string; checkoutUrl?: string; raw?: unknown; error?: string }> {
+): Promise<{ ok: boolean; paymentReference?: string; checkoutUrl?: string; raw?: unknown; error?: string; diagnostic?: Record<string, unknown> }> {
   if (!MONNIFY_CONTRACT_CODE) return { ok: false, error: 'MONNIFY_CONTRACT_CODE is not configured' }
   const auth = await monnifyAccessToken(fetch)
-  if (!auth.token) return { ok: false, error: auth.error }
+  if (!auth.token) return { ok: false, error: auth.error, diagnostic: auth.diagnostic }
   try {
     const res = await fetch(`${MONNIFY_BASE_URL}/api/v1/merchant/transactions/init-transaction`, {
       method: 'POST',
@@ -314,9 +359,9 @@ async function monnifyInitTransaction(
 async function monnifyVerifyTransaction(
   fetch: typeof globalThis.fetch,
   transactionReference: string,
-): Promise<{ ok: boolean; status?: string; amount?: number; raw?: unknown; error?: string }> {
+): Promise<{ ok: boolean; status?: string; amount?: number; raw?: unknown; error?: string; diagnostic?: Record<string, unknown> }> {
   const auth = await monnifyAccessToken(fetch)
-  if (!auth.token) return { ok: false, error: auth.error }
+  if (!auth.token) return { ok: false, error: auth.error, diagnostic: auth.diagnostic }
   try {
     const res = await fetch(
       `${MONNIFY_BASE_URL}/api/v2/transactions/${encodeURIComponent(transactionReference)}`,
@@ -392,7 +437,18 @@ serve(async (req) => {
   }
 
   if (!MONNIFY_API_KEY || !MONNIFY_SECRET_KEY) {
-    return json({ ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: 'Monnify is not configured on this project.' }, 400, req)
+    return json(
+      {
+        ok: false,
+        provider: PROVIDER,
+        mode: GATEWAY_MODE,
+        action,
+        error: 'Monnify is not configured on this project.',
+        diagnostic: monnifyAuthDiagnostic(),
+      },
+      400,
+      req,
+    )
   }
 
   try {
@@ -411,7 +467,15 @@ serve(async (req) => {
       const result = await validateAccount(globalThis.fetch, accountNumber, bankCode)
       if (!result.ok) {
         return json(
-          { ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: result.error || 'Monnify could not validate the account.', raw: result.raw },
+          {
+            ok: false,
+            provider: PROVIDER,
+            mode: GATEWAY_MODE,
+            action,
+            error: result.error || 'Monnify could not validate the account.',
+            ...(result.diagnostic ? { diagnostic: result.diagnostic } : {}),
+            raw: result.raw,
+          },
           502,
           req,
         )
@@ -468,7 +532,15 @@ serve(async (req) => {
       })
       if (!result.ok) {
         return json(
-          { ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: result.error || 'Monnify could not execute the disbursement.', raw: result.raw },
+          {
+            ok: false,
+            provider: PROVIDER,
+            mode: GATEWAY_MODE,
+            action,
+            error: result.error || 'Monnify could not execute the disbursement.',
+            ...(result.diagnostic ? { diagnostic: result.diagnostic } : {}),
+            raw: result.raw,
+          },
           502,
           req,
         )
@@ -500,7 +572,15 @@ serve(async (req) => {
       const result = await monnifyVerifyBvn(globalThis.fetch, { bvn, accountNumber, bankCode, accountName })
       if (!result.ok) {
         return json(
-          { ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: result.error || 'Monnify could not verify BVN details.', raw: result.raw },
+          {
+            ok: false,
+            provider: PROVIDER,
+            mode: GATEWAY_MODE,
+            action,
+            error: result.error || 'Monnify could not verify BVN details.',
+            ...(result.diagnostic ? { diagnostic: result.diagnostic } : {}),
+            raw: result.raw,
+          },
           502,
           req,
         )
@@ -541,7 +621,15 @@ serve(async (req) => {
       })
       if (!result.ok) {
         return json(
-          { ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: result.error || 'Monnify could not initialize the repayment transaction.', raw: result.raw },
+          {
+            ok: false,
+            provider: PROVIDER,
+            mode: GATEWAY_MODE,
+            action,
+            error: result.error || 'Monnify could not initialize the repayment transaction.',
+            ...(result.diagnostic ? { diagnostic: result.diagnostic } : {}),
+            raw: result.raw,
+          },
           502,
           req,
         )
@@ -573,7 +661,15 @@ serve(async (req) => {
       const result = await monnifyVerifyTransaction(globalThis.fetch, transactionReference)
       if (!result.ok) {
         return json(
-          { ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: result.error || 'Monnify could not verify the transaction.', raw: result.raw },
+          {
+            ok: false,
+            provider: PROVIDER,
+            mode: GATEWAY_MODE,
+            action,
+            error: result.error || 'Monnify could not verify the transaction.',
+            ...(result.diagnostic ? { diagnostic: result.diagnostic } : {}),
+            raw: result.raw,
+          },
           502,
           req,
         )
