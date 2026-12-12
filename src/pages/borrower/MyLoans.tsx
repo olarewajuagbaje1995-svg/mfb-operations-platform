@@ -346,6 +346,15 @@ export default function MyLoans() {
     reload()
   }, [auth.user?.id])
 
+  // Auto-open the Monnify checkout tab when a checkout URL is ready. Browser
+  // popup blockers may prevent this, so the modal also renders a direct link
+  // labeled "Open Monnify Checkout" as a reliable fallback.
+  useEffect(() => {
+    if (payNowAwaitingVerification && payNowCheckoutUrl) {
+      window.open(payNowCheckoutUrl, '_blank', 'noopener,noreferrer')
+    }
+  }, [payNowAwaitingVerification, payNowCheckoutUrl])
+
   // Temporary repayment virtual account (deterministic virtual NUBAN derived
   // from customer id, Module 3). Not a real bank account — routes repayments
   // to this borrower's loan account(s).
@@ -781,16 +790,16 @@ export default function MyLoans() {
             {!payNowSuccess && payNowAwaitingVerification ? (
               <div className="space-y-3">
                 <p className="text-xs text-[#475467]">
-                  Complete payment at Monnify checkout:
+                  Complete your payment on Monnify Checkout, then verify here.
                 </p>
                 {payNowCheckoutUrl && (
                   <a
                     href={payNowCheckoutUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="text-sm font-semibold text-[#0B2F5B] underline break-all"
+                    className="w-full block rounded-xl border border-[#0B2F5B] px-5 py-3 text-sm font-extrabold text-[#0B2F5B] text-center hover:bg-[#F8FAFD]"
                   >
-                    {payNowCheckoutUrl}
+                    Open Monnify Checkout
                   </a>
                 )}
                 <Button
@@ -800,7 +809,7 @@ export default function MyLoans() {
                   loading={payNowProcessing}
                   className="w-full rounded-xl bg-[#0B2F5B] px-5 py-3 text-sm font-extrabold text-white hover:bg-[#083a6e] disabled:bg-[#DCE5F1] disabled:text-[#667085]"
                 >
-                  I've Completed Payment — Verify
+                  Verify Payment
                 </Button>
               </div>
             ) : (
