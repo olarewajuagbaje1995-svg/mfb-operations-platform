@@ -89,7 +89,7 @@ function corsHeaders(request: Request): Record<string, string> {
   const origin = request.headers.get('Origin') ?? ''
   const headers: Record<string, string> = {
     'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-    'Access-Control-Allow-Methods': 'POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
   }
   if (origin && (ALLOWED_ORIGINS.includes(origin) || origin.endsWith('.vercel.app'))) {
     headers['Access-Control-Allow-Origin'] = origin
@@ -257,6 +257,109 @@ async function monnifyDisburse(
   }
 }
 
+// POST /api/v2/disbursements/single/validate-otp — authorize a PENDING_AUTHORIZATION
+// disbursement with the OTP Monnify emailed to the registered email address.
+async function monnifyValidateOtp(
+  fetch: typeof globalThis.fetch,
+  params: { reference: string; authorizationCode: string },
+): Promise<{ ok: boolean; reference?: string; status?: string; raw?: unknown; error?: string; diagnostic?: Record<string, unknown> }> {
+  const auth = await monnifyAccessToken(fetch)
+  if (!auth.token) return { ok: false, error: auth.error, diagnostic: auth.diagnostic }
+  try {
+    const res = await fetch(`${MONNIFY_BASE_URL}/api/v2/disbursements/single/validate-otp`, {
+      method: 'POST',
+      headers: monnifyHeaders(auth.token),
+      body: JSON.stringify({
+        reference: params.reference,
+        authorizationCode: params.authorizationCode,
+      }),
+    })
+    const body = (await res.json().catch(() => ({}))) as any
+    if (!res.ok || body?.requestSuccessful === false) {
+      return {
+        ok: false,
+        error: body?.responseMessage || `OTP validation failed (${res.status})`,
+        raw: body,
+      }
+    }
+    const data = unwrapMonnify(body)
+    return {
+      ok: true,
+      reference: data.reference ?? params.reference,
+      status: data.status ?? null,
+      raw: body,
+    }
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'OTP validation request failed' }
+  }
+}
+
+// POST /api/v2/disbursements/single/resend-otp — request a new OTP for a pending disbursement.
+async function monnifyResendOtp(
+  fetch: typeof globalThis.fetch,
+  params: { reference: string },
+): Promise<{ ok: boolean; reference?: string; status?: string; raw?: unknown; error?: string; diagnostic?: Record<string, unknown> }> {
+  const auth = await monnifyAccessToken(fetch)
+  if (!auth.token) return { ok: false, error: auth.error, diagnostic: auth.diagnostic }
+  try {
+    const res = await fetch(`${MONNIFY_BASE_URL}/api/v2/disbursements/single/resend-otp`, {
+      method: 'POST',
+      headers: monnifyHeaders(auth.token),
+      body: JSON.stringify({ reference: params.reference }),
+    })
+    const body = (await res.json().catch(() => ({}))) as any
+    if (!res.ok || body?.requestSuccessful === false) {
+      return {
+        ok: false,
+        error: body?.responseMessage || `OTP resend failed (${res.status})`,
+        raw: body,
+      }
+    }
+    const data = unwrapMonnify(body)
+    return {
+      ok: true,
+      reference: data.reference ?? params.reference,
+      status: data.status ?? null,
+      raw: body,
+    }
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'OTP resend request failed' }
+  }
+}
+
+// GET /api/v2/disbursements/single/summary?reference=... — re-sync a disbursement's status.
+async function monnifyTransferSummary(
+  fetch: typeof globalThis.fetch,
+  reference: string,
+): Promise<{ ok: boolean; reference?: string; status?: string; amount?: number; raw?: unknown; error?: string; diagnostic?: Record<string, unknown> }> {
+  const auth = await monnifyAccessToken(fetch)
+  if (!auth.token) return { ok: false, error: auth.error, diagnostic: auth.diagnostic }
+  try {
+    const res = await fetch(
+      `${MONNIFY_BASE_URL}/api/v2/disbursements/single/summary?reference=${encodeURIComponent(reference)}`,
+      { method: 'GET', headers: monnifyHeaders(auth.token) },
+    )
+    const body = (await res.json().catch(() => ({}))) as any
+    if (!res.ok || body?.requestSuccessful === false) {
+      return {
+        ok: false,
+        error: body?.responseMessage || `Transfer summary failed (${res.status})`,
+        raw: body,
+      }
+    }
+    const data = unwrapMonnify(body)
+    return {
+      ok: true,
+      reference: data.reference ?? reference,
+      status: data.status ?? data.paymentStatus ?? null,
+      amount: data.amountPaid ?? data.amount ?? null,
+      raw: body,
+    }
+  } catch (err: any) {
+    return { ok: false, error: err?.message || 'Transfer summary request failed' }
+  }
+}
+
 // POST /api/v1/vas/bvn-details-match
 async function monnifyVerifyBvn(
   fetch: typeof globalThis.fetch,
@@ -392,7 +495,7 @@ serve(async (req) => {
   if (req.method === 'OPTIONS') {
     return new Response(null, { status: 204, headers: corsHeaders(req) })
   }
-  if (req.method !== 'POST') {
+  if (req.method !== 'POST' && req.method !== 'GET') {
     return json({ ok: false, provider: PROVIDER, mode: GATEWAY_MODE, error: 'Method not allowed' }, 405, req)
   }
 
@@ -403,6 +506,10 @@ serve(async (req) => {
   }
   const accessToken = authHeader.slice('Bearer '.length)
 
+  const url = new URL(req.url)
+
+  // POST bodies carry JSON; GET requests (e.g. verify_transfer) pass params in
+  // the query string. Every action accepts `action` either way.
   let body: {
     action?: string
     account_number?: string
@@ -420,17 +527,28 @@ serve(async (req) => {
     payment_reference?: string
     payment_description?: string
     transaction_reference?: string
-  }
-  try {
-    body = (await req.json()) ?? {}
-  } catch {
-    return json({ ok: false, provider: PROVIDER, mode: GATEWAY_MODE, error: 'Invalid JSON body' }, 400, req)
+    authorizationCode?: string
+    otp?: string
+  } = {}
+  if (req.method === 'POST') {
+    try {
+      body = (await req.json()) ?? {}
+    } catch {
+      return json({ ok: false, provider: PROVIDER, mode: GATEWAY_MODE, error: 'Invalid JSON body' }, 400, req)
+    }
   }
 
-  const { action } = body
+  const { action: bodyAction } = body
+  const action = bodyAction ?? url.searchParams.get('action') ?? undefined
   if (!action) {
     return json(
-      { ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: "action is required ('validate_account', 'disburse', 'verify_bvn', 'init_repayment' or 'verify_repayment')" },
+      {
+        ok: false,
+        provider: PROVIDER,
+        mode: GATEWAY_MODE,
+        action,
+        error: "action is required ('validate_account', 'disburse', 'verify_bvn', 'init_repayment', 'verify_repayment', 'validate_otp', 'resend_otp' or 'verify_transfer')",
+      },
       400,
       req,
     )
@@ -545,14 +663,38 @@ serve(async (req) => {
           req,
         )
       }
+      const status = String(result.status ?? '')
+      const reference = result.reference ?? reference
+      // Sandbox 2FA gate: Monnify emails an OTP to the registered email and the
+      // transfer lands in PENDING_AUTHORIZATION. Return 200 (with the plain
+      // string transfer reference) so the frontend can present the OTP entry UI
+      // instead of treating the pending transfer as a gateway failure. The loan
+      // must not move to active_loan until Monnify confirms SUCCESS/COMPLETED.
+      if (status === 'PENDING_AUTHORIZATION') {
+        return json(
+          {
+            ok: true,
+            success: true,
+            provider: PROVIDER,
+            mode: GATEWAY_MODE,
+            action: 'disburse',
+            status: 'PENDING_AUTHORIZATION',
+            reference,
+            message: 'OTP sent to registered Monnify email. Enter OTP below to complete disbursement.',
+            raw: result.raw,
+          },
+          200,
+          req,
+        )
+      }
       return json(
         {
           ok: true,
           provider: PROVIDER,
           mode: GATEWAY_MODE,
           action: 'disburse',
-          reference: result.reference ?? reference,
-          status: result.status ?? 'pending',
+          reference,
+          status: status === '' ? 'pending' : status,
           raw: result.raw,
         },
         200,
@@ -690,8 +832,131 @@ serve(async (req) => {
       )
     }
 
+    if (action === 'validate_otp') {
+      const { reference, authorizationCode: authorizationCode = body.otp } = body
+      if (!reference || !authorizationCode) {
+        return json(
+          { ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: 'reference and authorizationCode (OTP) are required' },
+          400,
+          req,
+        )
+      }
+      const result = await monnifyValidateOtp(globalThis.fetch, { reference, authorizationCode })
+      if (!result.ok) {
+        return json(
+          {
+            ok: false,
+            provider: PROVIDER,
+            mode: GATEWAY_MODE,
+            action,
+            error: result.error || 'Monnify could not validate the OTP.',
+            ...(result.diagnostic ? { diagnostic: result.diagnostic } : {}),
+            raw: result.raw,
+          },
+          502,
+          req,
+        )
+      }
+      return json(
+        {
+          ok: true,
+          success: true,
+          provider: PROVIDER,
+          mode: GATEWAY_MODE,
+          action: 'validate_otp',
+          reference: result.reference ?? reference,
+          status: result.status ?? null,
+          raw: result.raw,
+        },
+        200,
+        req,
+      )
+    }
+
+    if (action === 'resend_otp') {
+      const { reference } = body
+      if (!reference) {
+        return json(
+          { ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: 'reference is required' },
+          400,
+          req,
+        )
+      }
+      const result = await monnifyResendOtp(globalThis.fetch, { reference })
+      if (!result.ok) {
+        return json(
+          {
+            ok: false,
+            provider: PROVIDER,
+            mode: GATEWAY_MODE,
+            action,
+            error: result.error || 'Monnify could not resend the OTP.',
+            ...(result.diagnostic ? { diagnostic: result.diagnostic } : {}),
+            raw: result.raw,
+          },
+          502,
+          req,
+        )
+      }
+      return json(
+        {
+          ok: true,
+          success: true,
+          provider: PROVIDER,
+          mode: GATEWAY_MODE,
+          action: 'resend_otp',
+          reference: result.reference ?? reference,
+          status: result.status ?? null,
+          raw: result.raw,
+        },
+        200,
+        req,
+      )
+    }
+
+    if (action === 'verify_transfer') {
+      const reference = body.reference ?? url.searchParams.get('reference') ?? undefined
+      if (!reference) {
+        return json(
+          { ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: 'reference is required' },
+          400,
+          req,
+        )
+      }
+      const result = await monnifyTransferSummary(globalThis.fetch, reference)
+      if (!result.ok) {
+        return json(
+          {
+            ok: false,
+            provider: PROVIDER,
+            mode: GATEWAY_MODE,
+            action,
+            error: result.error || 'Monnify could not verify the transfer.',
+            ...(result.diagnostic ? { diagnostic: result.diagnostic } : {}),
+            raw: result.raw,
+          },
+          502,
+          req,
+        )
+      }
+      return json(
+        {
+          ok: true,
+          provider: PROVIDER,
+          mode: GATEWAY_MODE,
+          action: 'verify_transfer',
+          reference,
+          status: result.status ?? null,
+          amount: result.amount ?? null,
+          raw: result.raw,
+        },
+        200,
+        req,
+      )
+    }
+
     return json(
-      { ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: "Unknown action (use 'validate_account', 'disburse', 'verify_bvn', 'init_repayment' or 'verify_repayment')" },
+      { ok: false, provider: PROVIDER, mode: GATEWAY_MODE, action, error: "Unknown action (use 'validate_account', 'disburse', 'verify_bvn', 'init_repayment', 'verify_repayment', 'validate_otp', 'resend_otp' or 'verify_transfer')" },
       400,
       req,
     )

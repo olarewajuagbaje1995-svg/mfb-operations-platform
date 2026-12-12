@@ -1,26 +1,24 @@
 // src/services/banking/disbursementPayoutService.ts
-// Loan-officer direct payout: test/sandbox disbursement that works immediately
-// without external provider keys, with a live Edge Function path that degrades
-// gracefully when the function or its keys are absent.
+// Loan-officer direct payout. Monnify is the exclusive disbursement rail:
+//
+//   monnify (VITE_DISBURSEMENT_PROVIDER=monnify) — POSTs to the monnify-gateway
+//           Edge Function with action 'disburse'. Monnify's response is final:
+//           PENDING_AUTHORIZATION means Monnify emailed an OTP to the registered
+//           email and the officer must authorize inside this portal (see the
+//           validate_otp/resend_otp actions); any gateway or network failure
+//           throws the real Monnify error — there is no simulated test-mode
+//           fallback, and a failed disbursement never moves the loan to
+//           active_loan.
+//   test  (VITE_DISBURSEMENT_MODE ?? 'test' with any other provider) — calls the
+//           simulate_disbursement RPC (no network, no secrets), then transitions
+//           the linked application to 'active_loan' as best effort.
+//   live  — POSTs to /functions/v1/disbursement-payout with the session token;
+//           on network failure (404 / "Failed to fetch" / function absent) the
+//           officer flow keeps working via test mode. A hard provider error
+//           surfaces to the officer.
 //
 // No provider secrets (MONNIFY_API_KEY, MONNIFY_SECRET_KEY, ...) ever
 // live in the frontend — those are Edge Function secrets only.
-//
-// Modes:
-//   test  (VITE_DISBURSEMENT_MODE ?? 'test') — calls the simulate_disbursement
-//           RPC (no network, no secrets), then transitions the linked
-//           application to 'active_loan' as best effort.
-//   live  — POSTs to /functions/v1/disbursement-payout with the session token;
-//           on network failure (404 / "Failed to fetch" / function absent)
-//           falls back to test mode so the officer flow never breaks without
-//           credentials. A hard provider error (bad payload, invalid key) still
-//           surfaces to the officer.
-//   monnify (VITE_DISBURSEMENT_PROVIDER=monnify) — POSTs to the monnify-gateway
-//           Edge Function with action 'disburse'. A gateway/network failure or a
-//           PENDING_AUTHORIZATION sandbox gate falls back to simulated test mode,
-//           but the fallback is surfaced via fallbackToTest / fallbackReason /
-//           gatewayError / gatewayRaw instead of being silent — a hard provider
-//           error (e.g. insufficient funds) throws to the officer.
 //
 // All kobo amounts are integer-rounded before being written to bigint kobo
 // columns. No GENERATED ALWAYS columns are written.
@@ -42,7 +40,7 @@ export interface DisburseLoanParams {
 
 export interface DisburseLoanResult {
   mode: PayoutMode
-  disbursementReference: string
+  disbursementReference: string   // plain string transfer reference (never an object)
   status: string           // 'simulated' / 'active_loan' (test) or provider status (live)
   amountKobo: number
   beneficiaryBankCode: string
@@ -50,14 +48,11 @@ export interface DisburseLoanResult {
   beneficiaryAccountName: string
   transitioned?: boolean   // whether the application status moved to active_loan
   transitionError?: string
-  /** Set when live-mode disbursement fell back to simulated test mode. */
-  fallbackToTest?: boolean
-  /** Why the fallback happened (e.g. 'monnify_gateway_unreachable'). */
-  fallbackReason?: string
-  /** Monnify gateway error message when the provider rejected the disbursement. */
-  gatewayError?: string
-  /** Raw provider payload returned with the gateway error, when available. */
-  gatewayRaw?: unknown
+  /** Plain-string Monnify transfer reference (responseBody.reference), set by the Monnify gateway. */
+  monnifyReference?: string
+  /** True when Monnify returned PENDING_AUTHORIZATION: the officer must enter the
+   *  emailed OTP in the portal before the loan can move to active_loan. */
+  pendingAuthorization?: boolean
 }
 
 const DISBURSEMENT_MODE = (import.meta.env.VITE_DISBURSEMENT_MODE ?? 'test') as PayoutMode
@@ -168,112 +163,169 @@ async function runLiveMode(params: DisburseLoanParams): Promise<DisburseLoanResu
   }
 }
 
-/** Monnify sandbox-gateway disbursement.
+/** Monnify gateway disbursement — Monnify is the exclusive rail. No simulated
+ * test-mode fallback: a gateway/network failure throws the real error so the
+ * officer sees it, and the loan never moves to active_loan on failure.
  *
- * Falls back to simulated test mode when the gateway is unreachable or the
- * sandbox disbursement is pending authorization (PENDING_AUTHORIZATION). The
- * fallback is surfaced on the result (fallbackToTest / fallbackReason /
- * gatewayError / gatewayRaw) so callers can warn the officer instead of
- * presenting a simulated payout as real. A hard provider rejection (e.g.
- * insufficient funds) throws to the caller.
+ * PENDING_AUTHORIZATION is returned (not thrown): Monnify has emailed an OTP to
+ * the registered email and the officer completes authorization inside this
+ * portal via validate_otp.
  */
 async function runMonnifyGateway(params: DisburseLoanParams, accessToken: string): Promise<DisburseLoanResult> {
-  const reference = params.idempotencyKey ?? `disb-${params.applicationId}-${Date.now()}`
+  const idempotencyKey = params.idempotencyKey ?? `disb-${params.applicationId}-${Date.now()}`
 
-  try {
-    const res = await fetch(MONNIFY_GATEWAY_URL, {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        Authorization: `Bearer ${accessToken}`,
-      },
-      body: JSON.stringify({
-        action: 'disburse',
-        amount: Math.round(params.amountKobo / 100), // Monnify v2 expects NGN in Naira
-        reference,
-        narration: `Loan payout for application ${params.applicationId}`,
-        destinationBankCode: params.beneficiaryBankCode,
-        destinationAccountNumber: params.beneficiaryAccountNumber,
-        destinationAccountName: params.beneficiaryAccountName,
-      }),
-    })
+  const res = await fetch(MONNIFY_GATEWAY_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${accessToken}`,
+    },
+    body: JSON.stringify({
+      action: 'disburse',
+      amount: Math.round(params.amountKobo / 100), // Monnify v2 expects NGN in Naira
+      reference: idempotencyKey,
+      narration: `Loan payout for application ${params.applicationId}`,
+      destinationBankCode: params.beneficiaryBankCode,
+      destinationAccountNumber: params.beneficiaryAccountNumber,
+      destinationAccountName: params.beneficiaryAccountName,
+    }),
+  })
 
-    if (!res.ok) {
-      const err = (await res.json().catch(() => ({}))) as { error?: string; message?: string }
-      throw new Error(err.error || err.message || `Disbursement failed (HTTP ${res.status})`)
-    }
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string; message?: string }
+    throw new Error(err.error || err.message || `Disbursement failed (HTTP ${res.status})`)
+  }
 
-    const body = (await res.json()) as {
-      ok?: boolean
-      reference?: string
-      status?: string
-      error?: string
-    }
+  const body = (await res.json()) as {
+    ok?: boolean
+    success?: boolean
+    reference?: string
+    status?: string
+    error?: string
+  }
 
-    const status = String(body.status ?? '')
+  const status = String(body.status ?? '')
+  const providerReference = body.reference ?? idempotencyKey // plain string transfer reference
 
-    // Sandbox permission/OTP gate: the disbursement cannot proceed until
-    // authorized — fall back to simulated test mode and surface it.
-    if (status === 'PENDING_AUTHORIZATION' || /PENDING_AUTHORIZATION/i.test(String(body.error ?? ''))) {
-      console.warn(
-        '[disburseLoan] Monnify gateway declined the disbursement — falling back to test/sandbox mode.',
-        body.error ?? body,
-      )
-      const testResult = await runTestMode(params)
-      return {
-        ...testResult,
-        fallbackToTest: true,
-        fallbackReason: 'pending_authorization_in_sandbox',
-        gatewayError: body.error ?? 'PENDING_AUTHORIZATION',
-        gatewayRaw: body,
-      }
-    }
-
-    // Any other gateway rejection is a hard provider error that surfaces to the officer.
-    if (!body.ok) {
-      const err = new Error(body.error || 'Monnify disbursement was not accepted.')
-      ;(err as any).gatewayError = body.error
-      ;(err as any).gatewayRaw = body
-      throw err
-    }
-
+  // Sandbox 2FA gate: Monnify emailed an OTP to the registered email and the
+  // transfer awaits authorization. Return the pending state — the officer
+  // authorizes inside this portal — never a simulated fallback.
+  if (status === 'PENDING_AUTHORIZATION') {
     return {
       mode: 'live',
-      disbursementReference: body.reference ?? reference,
-      status: body.status ?? 'pending',
+      status: 'PENDING_AUTHORIZATION',
+      disbursementReference: providerReference,
+      monnifyReference: providerReference,
+      pendingAuthorization: true,
       amountKobo: Math.round(params.amountKobo),
       beneficiaryBankCode: params.beneficiaryBankCode,
       beneficiaryAccountNumber: params.beneficiaryAccountNumber,
       beneficiaryAccountName: params.beneficiaryAccountName,
     }
-  } catch (err: unknown) {
-    if (isNetworkFailure(err)) {
-      console.warn('[disburseLoan] Monnify gateway unreachable — falling back to test/sandbox mode.', err)
-      const testResult = await runTestMode(params)
-      return {
-        ...testResult,
-        fallbackToTest: true,
-        fallbackReason: 'monnify_gateway_unreachable',
-        gatewayError: err instanceof Error ? err.message : 'Monnify gateway unreachable',
-        gatewayRaw: undefined,
-      }
-    }
-    throw err
   }
+
+  // Any other gateway rejection is a hard provider error that surfaces to the officer.
+  if (!body.ok) {
+    throw new Error(body.error || 'Monnify disbursement was not accepted.')
+  }
+
+  return {
+    mode: 'live',
+    disbursementReference: providerReference,
+    monnifyReference: providerReference,
+    status: body.status ?? 'pending',
+    amountKobo: Math.round(params.amountKobo),
+    beneficiaryBankCode: params.beneficiaryBankCode,
+    beneficiaryAccountNumber: params.beneficiaryAccountNumber,
+    beneficiaryAccountName: params.beneficiaryAccountName,
+  }
+}
+
+/** Monnify OTP validation: POST validate-otp via monnify-gateway. */
+export async function validateMonnifyOtp(params: {
+  reference: string
+  authorizationCode: string
+}): Promise<{ ok: boolean; status?: string; reference?: string; error?: string }> {
+  const { data: { session } } = await supabase.auth.getSession()
+  if (!session?.access_token) {
+    throw new Error('Authentication required to authorize the disbursement — please sign in.')
+  }
+  const res = await fetch(MONNIFY_GATEWAY_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${session.access_token}`,
+    },
+    body: JSON.stringify({
+      action: 'validate_otp',
+      reference: params.reference,
+      authorizationCode: params.authorizationCode,
+    }),
+  })
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string; message?: string }
+    throw new Error(err.error || err.message || `OTP validation failed (HTTP ${res.status})`)
+  }
+  const body = (await res.json()) as { ok?: boolean; status?: string; reference?: string; error?: string }
+  return { ok: body.ok === true, status: body.status, reference: body.reference, error: body.error }
+}
+
+/** Monnify OTP resend: POST resend-otp via monnify-gateway. */
+export async function resendMonnifyOtp(params: { reference: string }): Promise<{ ok: boolean; status?: string; reference?: string; error?: string }> {
+  const { data: { session } } = await supabase.auth.getSession()
+  if (!session?.access_token) {
+    throw new Error('Authentication required to resend the OTP — please sign in.')
+  }
+  const res = await fetch(MONNIFY_GATEWAY_URL, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${session.access_token}`,
+    },
+    body: JSON.stringify({ action: 'resend_otp', reference: params.reference }),
+  })
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string; message?: string }
+    throw new Error(err.error || err.message || `OTP resend failed (HTTP ${res.status})`)
+  }
+  const body = (await res.json()) as { ok?: boolean; status?: string; reference?: string; error?: string }
+  return { ok: body.ok === true, status: body.status, reference: body.reference, error: body.error }
+}
+
+/** Monnify transfer status re-sync: GET single/summary?reference= via monnify-gateway. */
+export async function verifyMonnifyTransfer(reference: string): Promise<{ ok: boolean; status?: string; amount?: number; error?: string }> {
+  const { data: { session } } = await supabase.auth.getSession()
+  if (!session?.access_token) {
+    throw new Error('Authentication required to verify the transfer — please sign in.')
+  }
+  const res = await fetch(
+    `${MONNIFY_GATEWAY_URL}?action=verify_transfer&reference=${encodeURIComponent(reference)}`,
+    {
+      headers: {
+        Authorization: `Bearer ${session.access_token}`,
+      },
+    },
+  )
+  if (!res.ok) {
+    const err = (await res.json().catch(() => ({}))) as { error?: string; message?: string }
+    throw new Error(err.error || err.message || `Transfer verification failed (HTTP ${res.status})`)
+  }
+  const body = (await res.json()) as { ok?: boolean; status?: string; amount?: number; error?: string }
+  return { ok: body.ok === true, status: body.status, amount: body.amount, error: body.error }
 }
 
 /**
  * Disburse a loan to the customer's payout account.
  *
  * When VITE_DISBURSEMENT_PROVIDER is 'monnify', routes through the
- * monnify-gateway Edge Function (sandbox). A gateway failure or
- * PENDING_AUTHORIZATION falls back to simulated test mode, but the fallback is
- * surfaced via fallbackToTest / fallbackReason / gatewayError / gatewayRaw so
- * it is never mistaken for a real provider disbursement. Otherwise defaults to
- * test/sandbox mode (VITE_DISBURSEMENT_MODE ?? 'test') when no external
- * transfer API key / Edge Function is configured, so the officer flow works
- * immediately without credentials. Live mode calls the disbursement-payout Edge
- * Function and falls back to test mode when the function or its keys are absent.
+ * monnify-gateway Edge Function (sandbox). Monnify's response is final: a
+ * gateway or network failure throws the real Monnify error (no simulated
+ * test-mode fallback), and PENDING_AUTHORIZATION is returned so the officer can
+ * enter the emailed OTP in the portal. Otherwise defaults to test/sandbox mode
+ * (VITE_DISBURSEMENT_MODE ?? 'test') when no external transfer API key / Edge
+ * Function is configured, so the officer flow works immediately without
+ * credentials. Live mode calls the disbursement-payout Edge Function and falls
+ * back to test mode when the function or its keys are absent.
  */
 export async function disburseLoan(params: DisburseLoanParams): Promise<DisburseLoanResult> {
   const { data: { session } } = await supabase.auth.getSession()

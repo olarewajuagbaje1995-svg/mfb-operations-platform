@@ -9,7 +9,7 @@ import {
   updateApplicationBvn,
   updateApplicationPayoutDetails,
 } from '@/services/staffApi'
-import { disburseLoan } from '@/services/banking/disbursementPayoutService'
+import { disburseLoan, validateMonnifyOtp, resendMonnifyOtp } from '@/services/banking/disbursementPayoutService'
 import { verifyBankAndBvn, type VerifyBankAndBvnResult } from '@/services/banking/verifyBankAndBvnService'
 import { supabase } from '@/lib/supabase'
 import { Spinner, Alert } from '@/components/feedback'
@@ -41,7 +41,8 @@ export default function ApplicationDetailPage() {
   const [disbursementError, setDisbursementError] = useState<string | null>(null)
   const [disbursementResult, setDisbursementResult] = useState<{
     mode: string
-    disbursementReference: string
+    disbursementReference: string   // plain string transfer reference (never an object)
+    monnifyReference?: string       // plain string Monnify transfer reference
     status: string
     amountKobo: number
     beneficiaryBankCode: string
@@ -49,9 +50,14 @@ export default function ApplicationDetailPage() {
     beneficiaryAccountName: string
     transitioned?: boolean
     transitionError?: string
-    fallbackToTest?: boolean
-    fallbackReason?: string
+    pendingAuthorization?: boolean  // Monnify returned PENDING_AUTHORIZATION: OTP required
   } | null>(null)
+
+  // Monnify OTP authorization (PENDING_AUTHORIZATION) state
+  const [otpCode, setOtpCode] = useState('')
+  const [otpLoading, setOtpLoading] = useState(false)
+  const [otpError, setOtpError] = useState<string | null>(null)
+  const [otpMessage, setOtpMessage] = useState<string | null>(null)
 
   // Payout account correction (shown when the application has no payout account on file)
   const [payoutBank, setPayoutBank] = useState('')
@@ -82,6 +88,25 @@ export default function ApplicationDetailPage() {
     ''
   const payoutVerified = Boolean(app?.payout_account_verified ?? app?.customers?.payout_account_verified)
   const payoutComplete = Boolean(payoutBankCode && resolvedPayoutBankName && payoutAccountNumber && payoutAccountHolder)
+
+  // Plain-string Monnify transfer reference: from the current disbursement
+  // result first, then from the application record (pre-existing pending
+  // disbursements, e.g. the test record with a disb-... reference). Never an
+  // object — it is interpolated into UI strings.
+  const disbursementReference = disbursementResult?.disbursementReference ?? ''
+  const monnifyReference =
+    disbursementResult?.monnifyReference ??
+    disbursementReference ??
+    app?.monnify_reference ??
+    app?.disbursement_reference ??
+    app?.provider_reference ??
+    ''
+
+  const PENDING_AUTH_STATUSES = ['pending_authorization', 'pending_authorization_in_sandbox']
+  const appStatus = String(app?.status ?? '')
+  const showOtpPanel =
+    Boolean(monnifyReference) &&
+    (Boolean(disbursementResult?.pendingAuthorization) || PENDING_AUTH_STATUSES.includes(appStatus))
 
   // Custom Centered Transition Modal State
   const [transitionTarget, setTransitionTarget] = useState<string | null>(null)
@@ -232,11 +257,127 @@ export default function ApplicationDetailPage() {
         idempotencyKey: `disb-${app.id}-${Date.now()}`,
       })
       setDisbursementResult(result)
+
+      // Monnify confirmed immediately (2FA off): activate the loan straight away.
+      if (result.status === 'SUCCESS' || result.status === 'COMPLETED') {
+        await activateLoan(result.monnifyReference ?? result.disbursementReference, 'Disbursement confirmed by Monnify; loan activated.')
+        return
+      }
+
+      // PENDING_AUTHORIZATION: record the transfer and show the OTP authorization
+      // panel. The loan stays out of active_loan until the officer enters the OTP.
+      if (result.pendingAuthorization && result.monnifyReference) {
+        await recordDisbursement(result.monnifyReference, 'processing')
+      }
       await loadDetails()
     } catch (err: any) {
       setDisbursementError(err.message || 'Disbursement failed.')
     } finally {
       setDisbursementLoading(false)
+    }
+  }
+
+  /** Move the loan to active_loan, persist the disbursement record and audit the event. */
+  async function activateLoan(monnifyRef: string, reason: string) {
+    if (!id || !activeOrg || !app || !user) return
+    setDisbursementError(null)
+    try {
+      await transitionApplicationStatus(app.id, activeOrg.orgId, 'active_loan', reason)
+      await recordDisbursement(monnifyRef, 'settled')
+      await addApplicationNote(app.id, activeOrg.orgId, user.id, reason)
+      setDisbursementResult(null)
+      setOtpCode('')
+      await loadDetails()
+    } catch (err: any) {
+      setDisbursementError(err.message || 'Disbursement confirmed by Monnify, but failed to activate the loan.')
+    }
+  }
+
+  /** Persist (or update) the disbursement record with the plain-string Monnify reference. Best-effort. */
+  async function recordDisbursement(providerReference: string, status: 'processing' | 'settled') {
+    if (!id || !activeOrg || !app || !user) return
+    try {
+      const { data: existing } = await supabase
+        .from('disbursements')
+        .select('id')
+        .eq('provider_reference', providerReference)
+        .maybeSingle()
+      const amountKobo = Math.round(Number(app.requested_amount ?? 0) * 100)
+      if (existing) {
+        await supabase
+          .from('disbursements')
+          .update({ status, updated_at: new Date().toISOString() })
+          .eq('id', existing.id)
+      } else {
+        await supabase.from('disbursements').insert({
+          reference: `DISB-${crypto.randomUUID().slice(0, 8).toUpperCase()}`,
+          org_id: activeOrg.orgId,
+          application_id: app.id,
+          amount_kobo: amountKobo,
+          currency: 'NGN',
+          provider: 'monnify',
+          provider_reference: providerReference,
+          status,
+          maker_id: user.id,
+          idempotency_key: `disb-${app.id}-${Date.now()}`,
+          beneficiary_bank_code: payoutBankCode,
+          beneficiary_account_number: payoutAccountNumber,
+          beneficiary_account_name: payoutAccountHolder,
+        })
+      }
+    } catch (err: any) {
+      // Best-effort persistence: never block the disbursement / authorization flow.
+      console.error('Failed to persist Monnify disbursement record:', err.message)
+    }
+  }
+
+  /** Authorize a PENDING_AUTHORIZATION disbursement with the OTP emailed by Monnify. */
+  async function handleAuthorizeOtp(e?: React.FormEvent) {
+    e?.preventDefault()
+    if (!id || !activeOrg || !app || !user || !monnifyReference || !otpCode.trim()) return
+    setOtpLoading(true)
+    setOtpError(null)
+    setOtpMessage(null)
+    try {
+      const result = await validateMonnifyOtp({ reference: monnifyReference, authorizationCode: otpCode.trim() })
+      const status = String(result.status ?? '')
+      if (result.ok && (status === 'SUCCESS' || status === 'COMPLETED')) {
+        await transitionApplicationStatus(app.id, activeOrg.orgId, 'active_loan', 'Monnify OTP authorization completed; transfer confirmed and loan activated.')
+        await recordDisbursement(monnifyReference, 'settled')
+        await addApplicationNote(
+          app.id,
+          activeOrg.orgId,
+          user.id,
+          `Monnify OTP authorization completed for transfer ${monnifyReference}; loan marked active_loan.`,
+        )
+        setOtpCode('')
+        setOtpMessage('Disbursement authorized by Monnify and the loan is now active.')
+        setDisbursementResult(null)
+        await loadDetails()
+      } else {
+        setOtpError(result.error || 'Monnify did not confirm the OTP authorization. Check the OTP and try again.')
+      }
+    } catch (err: any) {
+      setOtpError(err.message || 'OTP authorization failed.')
+    } finally {
+      setOtpLoading(false)
+    }
+  }
+
+  /** Request a new OTP from Monnify for the pending disbursement. */
+  async function handleResendOtp() {
+    if (!monnifyReference) return
+    setOtpLoading(true)
+    setOtpError(null)
+    setOtpMessage(null)
+    try {
+      const result = await resendMonnifyOtp({ reference: monnifyReference })
+      if (!result.ok) throw new Error(result.error || 'Failed to resend OTP')
+      setOtpMessage('A new OTP has been sent to the registered Monnify email address.')
+    } catch (err: any) {
+      setOtpError(err.message || 'Failed to resend OTP.')
+    } finally {
+      setOtpLoading(false)
     }
   }
 
@@ -348,7 +489,13 @@ export default function ApplicationDetailPage() {
             <h1 className="text-2xl font-bold text-navy-900">{app.full_name}</h1>
             <StatusBadge
               status={app.status as ApplicationStatus}
-              label={app.status === 'ready_for_disbursement' ? disbursementReadinessLabel() : undefined}
+              label={
+                app.status === 'ready_for_disbursement'
+                  ? disbursementReadinessLabel()
+                  : PENDING_AUTH_STATUSES.includes(appStatus)
+                    ? 'Pending Monnify Authorization'
+                    : undefined
+              }
             />
           </div>
           <p className="mt-1 font-mono text-xs text-muted">Reference: {app.reference} · Submitted on {formatDate(app.submitted_at)}</p>
@@ -403,7 +550,7 @@ export default function ApplicationDetailPage() {
             <Button
               variant="primary"
               loading={disbursementLoading}
-              disabled={disbursementLoading || !payoutComplete || !payoutVerified}
+              disabled={disbursementLoading || !payoutComplete || !payoutVerified || Boolean(disbursementResult)}
               onClick={handleDisburseLoan}
             >
               Pay Now — Disburse Loan
@@ -413,12 +560,7 @@ export default function ApplicationDetailPage() {
       </div>
 
       {/* Disbursement confirmation banner (shown after a successful officer payout) */}
-      {disbursementResult && disbursementResult.fallbackToTest && (
-        <Alert tone="warning">
-          Disbursement could not reach the Monnify gateway ({disbursementResult.fallbackReason}) and was recorded in simulated test mode instead. No real funds were sent.
-        </Alert>
-      )}
-      {disbursementResult && (
+      {disbursementResult && !disbursementResult.pendingAuthorization && (
         <Alert tone="success">
           Loan disbursed to <b>{`****${String(disbursementResult.beneficiaryAccountNumber).slice(-4)}`}</b> at{' '}
           {disbursementResult.beneficiaryBankCode} ·{' '}
@@ -429,6 +571,56 @@ export default function ApplicationDetailPage() {
         </Alert>
       )}
       {disbursementError && <Alert tone="error">{disbursementError}</Alert>}
+
+      {/* Monnify Transfer Authorization Required — OTP captured inside our portal */}
+      {showOtpPanel && (
+        <section className="rounded-xl border border-amber-200 bg-amber-50 p-6 shadow-sm space-y-3">
+          <div className="flex items-center gap-2">
+            <h2 className="text-lg font-semibold text-amber-900">Monnify Transfer Authorization Required</h2>
+          </div>
+          <p className="text-sm text-amber-800">
+            Monnify has emailed an OTP to the registered email address. Enter it below to authorize the transfer. The loan stays out of Active Loan until Monnify confirms the disbursement as SUCCESS.
+          </p>
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-4 pt-3">
+            <div className="col-span-4 sm:col-span-2">
+              <p className="text-xs text-muted">Monnify Reference</p>
+              <p className="font-mono font-semibold text-navy-900 break-all">{monnifyReference}</p>
+            </div>
+          </div>
+          <form onSubmit={handleAuthorizeOtp} className="space-y-3 pt-4 border-t border-amber-100">
+            <div>
+              <label className="block text-xs font-medium text-amber-800">Enter Monnify Email OTP</label>
+              <input
+                type="text"
+                maxLength={10}
+                value={otpCode}
+                onChange={(e) => {
+                  setOtpCode(e.target.value)
+                  setOtpError(null)
+                  setOtpMessage(null)
+                }}
+                placeholder="123456"
+                className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 text-sm font-mono focus:outline-none focus:border-amber-600"
+              />
+            </div>
+            {otpError && <Alert tone="error">{otpError}</Alert>}
+            {otpMessage && <Alert tone="success">{otpMessage}</Alert>}
+            <div className="flex gap-2 sm:flex-col sm:gap-3">
+              <Button
+                variant="primary"
+                loading={otpLoading}
+                disabled={otpLoading || !otpCode.trim()}
+                onClick={handleAuthorizeOtp}
+              >
+                Authorize Disbursement
+              </Button>
+              <Button variant="secondary" loading={otpLoading} disabled={otpLoading} onClick={handleResendOtp}>
+                Resend OTP
+              </Button>
+            </div>
+          </form>
+        </section>
+      )}
 
       {/* Payout Account — where funds are disbursed (from loan_applications / customers) */}
       <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm space-y-3">

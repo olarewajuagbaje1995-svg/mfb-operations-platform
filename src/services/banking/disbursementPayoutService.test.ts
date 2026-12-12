@@ -64,6 +64,8 @@ const baseParams: DisburseLoanParams = {
 
 describe('disburseLoan — test/sandbox mode (default)', () => {
   it('simulates via the RPC, transitions to active_loan, returns a sandbox result', async () => {
+    import.meta.env.VITE_DISBURSEMENT_PROVIDER = ''
+    vi.resetModules()
     const { disburseLoan } = await import('./disbursementPayoutService')
     const result = await disburseLoan(baseParams)
 
@@ -80,18 +82,24 @@ describe('disburseLoan — test/sandbox mode (default)', () => {
   })
 
   it('rounds kobo amounts to integers for bigint columns', async () => {
+    import.meta.env.VITE_DISBURSEMENT_PROVIDER = ''
+    vi.resetModules()
     const { disburseLoan } = await import('./disbursementPayoutService')
     const result = await disburseLoan({ ...baseParams, amountKobo: 1234567.8 })
     expect(result.amountKobo).toBe(1234568)
   })
 
   it('surfaces simulate RPC failure cleanly', async () => {
+    import.meta.env.VITE_DISBURSEMENT_PROVIDER = ''
+    vi.resetModules()
     rpc.mockRejectedValueOnce(new Error('Simulated disbursement failed.'))
     const { disburseLoan } = await import('./disbursementPayoutService')
     await expect(disburseLoan(baseParams)).rejects.toThrow('Simulated disbursement failed.')
   })
 
   it('throws when not authenticated', async () => {
+    import.meta.env.VITE_DISBURSEMENT_PROVIDER = ''
+    vi.resetModules()
     setSession(null)
     const { disburseLoan } = await import('./disbursementPayoutService')
     await expect(disburseLoan(baseParams)).rejects.toThrow(/Authentication required/)
@@ -101,6 +109,7 @@ describe('disburseLoan — test/sandbox mode (default)', () => {
 describe('disburseLoan — live mode falls back to sandbox when Edge Function is absent', () => {
   it('falls back to test mode when fetch fails (404 / network / function absent)', async () => {
     import.meta.env.VITE_DISBURSEMENT_MODE = 'live'
+    import.meta.env.VITE_DISBURSEMENT_PROVIDER = ''
     vi.resetModules()
     const { disburseLoan } = await import('./disbursementPayoutService')
     const result = await disburseLoan(baseParams)
@@ -158,32 +167,27 @@ describe('disburseLoan — Monnify gateway provider', () => {
     expect(result.beneficiaryAccountNumber).toBe('0012345678')
   })
 
-  it('falls back to test mode when the gateway is unreachable', async () => {
+  it('throws the real gateway error when the gateway is unreachable (no simulated fallback)', async () => {
     vi.stubGlobal('fetch', async () => {
       throw new TypeError('Failed to fetch')
     })
     import.meta.env.VITE_DISBURSEMENT_PROVIDER = 'monnify'
     vi.resetModules()
     const { disburseLoan } = await import('./disbursementPayoutService')
-    const result = await disburseLoan(baseParams)
-
-    expect(result.mode).toBe('test')
-    expect(result.status).toBe('active_loan')
-    expect(result.disbursementReference).toBe('DISB-app-1')
-    expect(result.fallbackToTest).toBe(true)
-    expect(result.fallbackReason).toBe('monnify_gateway_unreachable')
+    await expect(disburseLoan(baseParams)).rejects.toThrow('Failed to fetch')
   })
 
-  it('falls back to test mode when the sandbox disbursement is pending authorization', async () => {
+  it('returns PENDING_AUTHORIZATION with the plain-string reference instead of a simulated fallback', async () => {
     vi.stubGlobal('fetch', async () =>
       Promise.resolve({
         ok: true,
         json: async () => ({
-          ok: false,
+          ok: true,
           provider: 'monnify',
           mode: 'sandbox',
           action: 'disburse',
-          error: 'PENDING_AUTHORIZATION: authorize this disbursement',
+          status: 'PENDING_AUTHORIZATION',
+          reference: 'MON-REF-1',
           raw: {},
         }),
       } as Response),
@@ -193,10 +197,11 @@ describe('disburseLoan — Monnify gateway provider', () => {
     const { disburseLoan } = await import('./disbursementPayoutService')
     const result = await disburseLoan(baseParams)
 
-    expect(result.mode).toBe('test')
-    expect(result.status).toBe('active_loan')
-    expect(result.fallbackToTest).toBe(true)
-    expect(result.fallbackReason).toBe('pending_authorization_in_sandbox')
+    expect(result.mode).toBe('live')
+    expect(result.status).toBe('PENDING_AUTHORIZATION')
+    expect(result.pendingAuthorization).toBe(true)
+    expect(result.disbursementReference).toBe('MON-REF-1')
+    expect(result.monnifyReference).toBe('MON-REF-1')
   })
 
   it('surfaces a hard gateway error instead of falling back', async () => {
