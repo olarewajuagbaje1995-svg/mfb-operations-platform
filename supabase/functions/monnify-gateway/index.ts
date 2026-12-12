@@ -26,10 +26,12 @@
 //     MONNIFY_WALLET_ACCOUNT) are Edge Function secrets read via Deno.env.get()
 //     — they never reach the frontend.
 //
-// CORS: when ALLOWED_ORIGINS is unset, the gateway reflects
-// https://mfb-operations-platform-e6od.vercel.app, any *.vercel.app origin and
-// localhost origins. When ALLOWED_ORIGINS is set, only listed origins are
-// reflected.
+// CORS: the gateway always reflects the default origins
+// (https://mfb-operations-platform-e6od.vercel.app, http://localhost:5173 and
+// http://localhost:3000) plus any origins listed in ALLOWED_ORIGINS, and any
+// *.vercel.app preview origin. Origins are reflected back to the requester;
+// when ALLOWED_ORIGINS is set, listed origins are additive to the defaults,
+// never a replacement — so the production Vercel origin is never dropped.
 
 import { serve } from 'https://deno.land/std@0.223.0/http/server.ts'
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2'
@@ -45,7 +47,9 @@ const ENV_ORIGINS = (Deno.env.get('ALLOWED_ORIGINS') ?? '')
   .map((o) => o.trim())
   .filter(Boolean)
 
-const ALLOWED_ORIGINS = ENV_ORIGINS.length > 0 ? ENV_ORIGINS : DEFAULT_ORIGINS
+// Defaults always apply; env-listed origins are additive. This guarantees the
+// production Vercel origin is reflected even when ALLOWED_ORIGINS is set.
+const ALLOWED_ORIGINS = [...DEFAULT_ORIGINS, ...ENV_ORIGINS]
 
 const SUPABASE_URL = Deno.env.get('SUPABASE_URL') ?? ''
 const SUPABASE_SERVICE_ROLE_KEY = Deno.env.get('SUPABASE_SERVICE_ROLE_KEY') ?? ''
@@ -88,8 +92,9 @@ function supabaseAdmin() {
 function corsHeaders(request: Request): Record<string, string> {
   const origin = request.headers.get('Origin') ?? ''
   const headers: Record<string, string> = {
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, PATCH, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
-    'Access-Control-Allow-Methods': 'POST, GET, OPTIONS',
+    'Access-Control-Max-Age': '86400',
   }
   if (origin && (ALLOWED_ORIGINS.includes(origin) || origin.endsWith('.vercel.app'))) {
     headers['Access-Control-Allow-Origin'] = origin
@@ -491,9 +496,10 @@ async function monnifyVerifyTransaction(
 }
 
 serve(async (req) => {
-  // CORS preflight
+  // CORS preflight: always 200 OK with the full CORS header set so browsers
+  // never reject the preflight on status or on missing headers.
   if (req.method === 'OPTIONS') {
-    return new Response(null, { status: 204, headers: corsHeaders(req) })
+    return new Response(null, { status: 200, headers: corsHeaders(req) })
   }
   if (req.method !== 'POST' && req.method !== 'GET') {
     return json({ ok: false, provider: PROVIDER, mode: GATEWAY_MODE, error: 'Method not allowed' }, 405, req)
