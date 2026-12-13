@@ -16,6 +16,7 @@ import {
   createPromiseToPay,
   fetchCollectionsLogs,
   type CollectionsAssignment,
+  type CollectionsLog,
   type CollectionsLoanAccount,
   type DpdBucketSummary,
   type CreateCollectionsAssignmentParams,
@@ -69,6 +70,7 @@ export default function CollectionsDashboardPage() {
   const navigate = useNavigate()
 
   const [assignments, setAssignments] = useState<CollectionsAssignment[]>([])
+  const [collectionsLogs, setCollectionsLogs] = useState<CollectionsLog[]>([])
   const [loanAccounts, setLoanAccounts] = useState<CollectionsLoanAccount[]>([])
   const [bucketSummary, setBucketSummary] = useState<DpdBucketSummary[]>([])
   const [loading, setLoading] = useState(false)
@@ -109,6 +111,16 @@ export default function CollectionsDashboardPage() {
       setAssignments(as)
       setBucketSummary(bs)
       setLoanAccounts(la)
+
+      // Fetch recovery logs for all assignments so staff can view recovery entries.
+      if (as.length > 0) {
+        try {
+          const logResults = await Promise.all(as.map((a) => fetchCollectionsLogs(a.id)))
+          setCollectionsLogs(logResults.flat())
+        } catch (logErr) {
+          console.error('Failed to fetch collections logs (non-blocking):', logErr)
+        }
+      }
     } catch (err: any) {
       setError(err.message || 'Failed to load collections data.')
     } finally {
@@ -152,6 +164,9 @@ export default function CollectionsDashboardPage() {
   }
 
   const filtered = assignments.filter((a) => {
+    const display = assignmentDisplay(a)
+    // Filter out orphan/unlinked assignments (showing "—" for loan ref).
+    if (display.loanRef === '—') return false
     if (filterStatus !== 'all' && a.status !== filterStatus) return false
     if (filterPriority !== 'all' && a.priority !== filterPriority) return false
     if (filterBucket !== 'all' && a.dpdBucket !== filterBucket) return false
@@ -467,6 +482,77 @@ export default function CollectionsDashboardPage() {
                     </tr>
                   )
                 })
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      {/* Recovery logs for all assignments */}
+      <section className="rounded-xl border border-slate-200 bg-white shadow-sm overflow-hidden">
+        <div className="overflow-x-auto">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-slate-200 text-left text-xs font-semibold text-slate-600">
+                <th className="p-3">Reference</th>
+                <th className="p-3">Channel</th>
+                <th className="p-3">Outcome</th>
+                <th className="p-3">Follow-up date</th>
+                <th className="p-3">Next action date</th>
+                <th className="p-3">Notes</th>
+                <th className="p-3 text-right">Contacted</th>
+              </tr>
+            </thead>
+            <tbody>
+              {collectionsLogs.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="p-4 text-center text-muted">
+                    No recovery logs found.
+                  </td>
+                </tr>
+              ) : (
+                collectionsLogs
+                  .filter((log) => assignments.some((a) => a.id === log.assignmentId))
+                  .sort(
+                    (a, b) =>
+                      new Date(b.contactDate ?? 0).getTime() -
+                      new Date(a.contactDate ?? 0).getTime()
+                  )
+                  .map((log) => {
+                    const assignment = assignments.find((a) => a.id === log.assignmentId)
+                    const loanRef = assignment ? assignmentDisplay(assignment).loanRef : '—'
+                    return (
+                      <tr key={log.id} className="border-b border-slate-100">
+                        <td className="p-3 font-mono text-xs text-navy-900">{loanRef}</td>
+                        <td className="p-3 text-xs text-ink">{log.contactChannel}</td>
+                        <td className="p-3 text-xs text-ink">
+                          <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
+                            log.outcome === 'full_payment'
+                              ? 'bg-emerald-100 text-emerald-800'
+                              : log.outcome === 'promise_to_pay'
+                                ? 'bg-blue-100 text-blue-800'
+                                : log.outcome === 'partial_payment'
+                                  ? 'bg-orange-100 text-orange-800'
+                                  : log.outcome === 'follow_up_required'
+                                    ? 'bg-amber-100 text-amber-800'
+                                    : 'bg-slate-100 text-slate-600'
+                          }`}>
+                            {log.outcome.replace(/_/g, ' ')}
+                          </span>
+                        </td>
+                        <td className="p-3 text-xs font-mono text-ink">
+                          {log.followUpDate ? formatDate(log.followUpDate) : '—'}
+                        </td>
+                        <td className="p-3 text-xs font-mono text-ink">
+                          {log.nextActionDate ? formatDate(log.nextActionDate) : '—'}
+                        </td>
+                        <td className="p-3 text-xs text-ink">{log.summary ?? '—'}</td>
+                        <td className="p-3 text-xs font-mono text-ink">
+                          {formatDate(log.contactDate)}
+                        </td>
+                      </tr>
+                    )
+                  })
               )}
             </tbody>
           </table>

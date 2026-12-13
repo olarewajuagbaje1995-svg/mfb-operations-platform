@@ -547,8 +547,8 @@ $$;
 --   * writes a daily_portfolio_snapshot (unique per org_id + processing_date)
 --   * raises EOD exceptions (e.g. PAR 90 loans, broken PTPs)
 --   * records an eod_processing_log
--- Idempotent: re-running with the same (org_id, processing_date) returns the
--- existing completed log instead of reprocessing.
+-- Idempotent via ON CONFLICT on (org_id, processing_date): re-running always
+-- recomputes and upserts the snapshot rather than returning a stale log.
 create or replace function public.run_eod_processing(
   p_org_id uuid,
   p_processing_date date,
@@ -560,7 +560,6 @@ set search_path = public
 as $$
 declare
   v_actor_id uuid := auth.uid();
-  v_existing_log_id uuid;
   v_log_id uuid;
   v_records_processed integer := 0;
   v_total_loans integer := 0;
@@ -583,19 +582,6 @@ begin
     where org_id = p_org_id and user_id = v_actor_id and status = 'active'
   ) then
     raise exception 'Unauthorized: not an active member of this organisation';
-  end if;
-
-  -- Idempotency: a completed log for this (org_id, processing_date) means EOD
-  -- already ran — return it without reprocessing.
-  select id into v_existing_log_id
-  from public.eod_processing_logs
-  where org_id = p_org_id
-    and processing_date = p_processing_date
-    and status = 'completed'
-  limit 1;
-
-  if v_existing_log_id is not null then
-    return v_existing_log_id;
   end if;
 
   -- (Re)start the processing log.

@@ -200,7 +200,7 @@ rpc.mockImplementation(async (fnName: string, params: any) => {
   }
 
   // ---------------------------------------------------------------
-  // run_eod_processing (idempotent per org_id + processing_date)
+  // run_eod_processing (idempotent per org_id + processing_date via upsert)
   // ---------------------------------------------------------------
   if (fnName === 'run_eod_processing') {
     const { p_org_id, p_processing_date, p_idempotency_key } = params
@@ -209,24 +209,37 @@ rpc.mockImplementation(async (fnName: string, params: any) => {
 
     requireMember(p_org_id)
 
-    // Idempotency: a completed log for this org + date means EOD already ran.
-    const existing = eodProcessingLogs.find(
-      (l) => l.org_id === p_org_id && l.processing_date === p_processing_date && l.status === 'completed'
+    // Upsert the processing log: recompute on every run, never return stale data.
+    const existingLogIdx = eodProcessingLogs.findIndex(
+      (l) => l.org_id === p_org_id && l.processing_date === p_processing_date
     )
-    if (existing) return { data: existing.id, error: null }
-
-    const logId = id('eod')
-    eodProcessingLogs.push({
-      id: logId,
-      org_id: p_org_id,
-      processing_date: p_processing_date,
-      status: 'started',
-      records_processed: 0,
-      error_message: null,
-      started_at: new Date().toISOString(),
-      completed_at: null,
-      idempotency_key: p_idempotency_key,
-    })
+    const now = new Date().toISOString()
+    let logId: string
+    if (existingLogIdx >= 0) {
+      logId = eodProcessingLogs[existingLogIdx].id
+      eodProcessingLogs[existingLogIdx] = {
+        ...eodProcessingLogs[existingLogIdx],
+        status: 'started',
+        records_processed: 0,
+        error_message: null,
+        started_at: now,
+        completed_at: null,
+        idempotency_key: p_idempotency_key,
+      }
+    } else {
+      logId = id('eod')
+      eodProcessingLogs.push({
+        id: logId,
+        org_id: p_org_id,
+        processing_date: p_processing_date,
+        status: 'started',
+        records_processed: 0,
+        error_message: null,
+        started_at: now,
+        completed_at: null,
+        idempotency_key: p_idempotency_key,
+      })
+    }
 
     let totalLoans = 0
     let outstandingPrincipalKobo = 0
@@ -293,7 +306,11 @@ rpc.mockImplementation(async (fnName: string, params: any) => {
       })
     }
 
-    dailyPortfolioSnapshots.push({
+    // Upsert the daily portfolio snapshot.
+    const existingSnapIdx = dailyPortfolioSnapshots.findIndex(
+      (s) => s.org_id === p_org_id && s.snapshot_date === p_processing_date
+    )
+    const snapshot = {
       id: id('snap'),
       org_id: p_org_id,
       snapshot_date: p_processing_date,
@@ -302,8 +319,17 @@ rpc.mockImplementation(async (fnName: string, params: any) => {
       par_30_kobo: par30Kobo,
       par_60_kobo: par60Kobo,
       par_90_kobo: par90Kobo,
-      created_at: new Date().toISOString(),
-    })
+      created_at: now,
+    }
+    if (existingSnapIdx >= 0) {
+      dailyPortfolioSnapshots[existingSnapIdx] = {
+        ...dailyPortfolioSnapshots[existingSnapIdx],
+        ...snapshot,
+        id: dailyPortfolioSnapshots[existingSnapIdx].id,
+      }
+    } else {
+      dailyPortfolioSnapshots.push(snapshot)
+    }
 
     const log = eodProcessingLogs.find((l) => l.id === logId)
     log.status = 'completed'

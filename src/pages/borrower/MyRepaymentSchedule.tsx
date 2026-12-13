@@ -10,7 +10,7 @@ import { useSearchParams, useNavigate } from 'react-router-dom'
 import { supabase } from '@/lib/supabase'
 import { DataTable, type Column } from '@/components/DataTable'
 import { Spinner, Alert, EmptyState } from '@/components/feedback'
-import { formatNairaFromKobo, formatDate } from '@/utils/format'
+import { formatNaira, formatNairaFromKobo, formatDate } from '@/utils/format'
 import { useAuth } from '@/features/auth/useAuth'
 import { backfillRepaymentSchedules } from '@/services/repayment/repaymentService'
 
@@ -24,14 +24,13 @@ function nextUnpaidInstalment(schedules: any[]) {
   )
 }
 
-// The live schema may carry instalment amounts as amount_due_kobo /
-// amount_paid_kobo (migration 0011) or as amount_due / amount_paid (older).
-// Coalesce both so the page works against either live schema.
-function amountDueKobo(r: any) {
-  return Number(r.amount_due_kobo ?? r.amount_due ?? 0)
+// The live repayment_schedule stores amounts in Naira (`amount_due`,
+// `amount_paid`), NOT kobo. Do NOT divide by 100.
+function amountDueNaira(r: any) {
+  return Number(r.amount_due ?? 0)
 }
-function amountPaidKobo(r: any) {
-  return Number(r.amount_paid_kobo ?? r.amount_paid ?? 0)
+function amountPaidNaira(r: any) {
+  return Number(r.amount_paid ?? 0)
 }
 
 function countdownTo(dueDate: string) {
@@ -122,11 +121,14 @@ export default function MyRepaymentSchedule() {
   if (error) return <Alert tone="error">{error}</Alert>
 
   const next = nextUnpaidInstalment(schedules)
-  const amountDue = (r: any) => Number(r.amount_due_kobo ?? r.amount_due ?? 0)
-  const amountPaid = (r: any) => Number(r.amount_paid_kobo ?? r.amount_paid ?? 0)
+  const amountDue = (r: any) => Number(r.amount_due ?? 0)
+  const amountPaid = (r: any) => Number(r.amount_paid ?? 0)
   const totalDue = schedules.reduce((sum, s) => sum + amountDue(s), 0)
   const totalPaid = schedules.reduce((sum, s) => sum + amountPaid(s), 0)
   const outstanding = Math.max(0, totalDue - totalPaid)
+
+  // Current / Next Due Amount: remaining unpaid on the earliest non-paid instalment.
+  const nextDueAmount = next ? Math.max(0, amountDue(next) - amountPaid(next)) : 0
 
   const columns: Column<any>[] = [
     {
@@ -142,12 +144,27 @@ export default function MyRepaymentSchedule() {
     {
       key: 'amount_due',
       header: 'Amount Due',
-      render: (r) => <span className="font-semibold text-navy-900">{formatNairaFromKobo(amountDueKobo(r))}</span>,
+      render: (r) => <span className="font-semibold text-navy-900">{formatNaira(amountDueNaira(r))}</span>,
     },
     {
       key: 'amount_paid',
       header: 'Amount Paid',
-      render: (r) => <span className="text-muted">{formatNairaFromKobo(amountPaidKobo(r))}</span>,
+      render: (r) => <span className="text-muted">{formatNaira(amountPaidNaira(r))}</span>,
+    },
+    {
+      key: 'principal_due',
+      header: 'Principal Due',
+      render: (r) => <span className="text-muted text-right">{formatNaira(Number(r.principal_due ?? 0))}</span>,
+    },
+    {
+      key: 'interest_due',
+      header: 'Interest Due',
+      render: (r) => <span className="text-muted text-right">{formatNaira(Number(r.interest_due ?? 0))}</span>,
+    },
+    {
+      key: 'fee_due',
+      header: 'Fee Due',
+      render: (r) => <span className="text-muted text-right">{formatNaira(Number(r.fee_due ?? 0))}</span>,
     },
     {
       key: 'status',
@@ -198,19 +215,31 @@ export default function MyRepaymentSchedule() {
           )}
         </div>
       )}
+      {next && (
+        <div className="rounded-xl border border-[#DCE5F1] bg-[#072452]/20 p-4">
+          <p className="text-xs font-extrabold uppercase tracking-wider text-[#667085]">Next Scheduled Instalment</p>
+          <p className="mt-1 text-sm font-medium text-navy-900">
+            #{next.instalment_no} · {formatDate(next.due_date)} · {formatNaira(nextDueAmount)}
+          </p>
+        </div>
+      )}
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 text-center">
         <div className="rounded-xl border border-[#DCE5F1] bg-white p-4">
           <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">Total Due</p>
-          <p className="mt-0.5 font-mono font-bold text-navy-900">{formatNairaFromKobo(totalDue)}</p>
+          <p className="mt-0.5 font-mono font-bold text-navy-900">{formatNaira(totalDue)}</p>
         </div>
         <div className="rounded-xl border border-[#DCE5F1] bg-white p-4">
           <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">Total Paid</p>
-          <p className="mt-0.5 font-mono font-bold text-[#166534]">{formatNairaFromKobo(totalPaid)}</p>
+          <p className="mt-0.5 font-mono font-bold text-[#166534]">{formatNaira(totalPaid)}</p>
         </div>
         <div className="rounded-xl border border-[#DCE5F1] bg-white p-4">
           <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">Outstanding</p>
-          <p className="mt-0.5 font-mono font-bold text-red-700">{formatNairaFromKobo(outstanding)}</p>
+          <p className="mt-0.5 font-mono font-bold text-red-700">{formatNaira(outstanding)}</p>
+        </div>
+        <div className="rounded-xl border border-[#DCE5F1] bg-white p-4">
+          <p className="text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">Current / Next Due</p>
+          <p className="mt-0.5 font-mono font-bold text-navy-900">{formatNaira(nextDueAmount)}</p>
         </div>
       </div>
 
@@ -226,3 +255,10 @@ export default function MyRepaymentSchedule() {
     </div>
   )
 }
+
+
+
+
+
+
+
