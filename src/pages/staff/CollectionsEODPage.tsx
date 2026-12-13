@@ -16,7 +16,7 @@ import {
 } from '@/services/collections/collectionsService'
 import { Alert } from '@/components/feedback'
 import { Button } from '@/components/Button'
-import { formatNairaFromKobo, formatDate } from '@/utils/format'
+import { formatNaira, formatDate } from '@/utils/format'
 import SectionGuide from '@/components/SectionGuide'
 
 const SEVERITY_COLOURS: Record<string, string> = {
@@ -201,14 +201,14 @@ export default function CollectionsEODPage() {
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-wider">Outstanding principal</p>
           <p className="mt-1 text-2xl font-bold text-navy-900">
-            {formatNairaFromKobo(latestSnapshot?.outstandingPrincipalKobo ?? 0)}
+            {formatNaira(latestSnapshot?.outstandingPrincipalKobo ?? 0)}
           </p>
           <p className="text-xs text-muted">as at latest snapshot</p>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-wider">PAR 90+</p>
           <p className="mt-1 text-2xl font-bold text-navy-900">
-            {formatNairaFromKobo(latestSnapshot?.par90Kobo ?? 0)}
+            {formatNaira(latestSnapshot?.par90Kobo ?? 0)}
           </p>
           <p className="text-xs text-muted">portfolio at risk</p>
         </div>
@@ -254,7 +254,7 @@ export default function CollectionsEODPage() {
                     </td>
                     <td className="p-3 text-xs text-ink">{e.description}</td>
                     <td className="p-3 text-right font-mono text-xs text-ink">
-                      {formatNairaFromKobo(e.amountKobo)}
+                      {formatNaira(e.amountKobo)}
                     </td>
                     <td className="p-3 text-xs text-ink">
                       <span className={`inline-flex items-center rounded-full px-2 py-0.5 text-xs font-medium ${
@@ -313,16 +313,16 @@ export default function CollectionsEODPage() {
                       {s.totalLoans}
                     </td>
                     <td className="p-3 text-right font-mono text-xs text-ink">
-                      {formatNairaFromKobo(s.outstandingPrincipalKobo)}
+                      {formatNaira(s.outstandingPrincipalKobo)}
                     </td>
                     <td className="p-3 text-right font-mono text-xs text-ink">
-                      {formatNairaFromKobo(s.par30Kobo)}
+                      {formatNaira(s.par30Kobo)}
                     </td>
                     <td className="p-3 text-right font-mono text-xs text-ink">
-                      {formatNairaFromKobo(s.par60Kobo)}
+                      {formatNaira(s.par60Kobo)}
                     </td>
                     <td className="p-3 text-right font-mono text-xs text-ink">
-                      {formatNairaFromKobo(s.par90Kobo)}
+                      {formatNaira(s.par90Kobo)}
                     </td>
                     <td className="p-3 text-xs font-mono text-ink">
                       {formatDate(s.createdAt)}

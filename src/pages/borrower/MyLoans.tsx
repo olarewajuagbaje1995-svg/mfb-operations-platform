@@ -16,7 +16,7 @@ import { DataTable, type Column } from '@/components/DataTable'
 import { Button } from '@/components/Button'
 import { Spinner, Alert, EmptyState } from '@/components/feedback'
 import { StatusBadge } from '@/components/StatusBadge'
-import { formatNaira, formatNairaFromKobo, formatDate, formatKycStatus } from '@/utils/format'
+import { formatNaira, formatDate, formatKycStatus } from '@/utils/format'
 import type { ApplicationStatus } from '@/types/status'
 import { FINAL_STATUSES } from '@/types/status'
 import { processRepayment, initRepayment, verifyRepayment } from '@/services/banking/processRepaymentService'
@@ -188,7 +188,6 @@ export default function MyLoans() {
         if (seen.has(key)) continue
         seen.add(key)
 
-        const outstanding = a.amount_outstanding_kobo ?? null
         const totalPaid = a.total_paid_kobo ?? null
         const disbursedAt = a.disbursed_at || a.disbursed_on || null
 
@@ -199,8 +198,8 @@ export default function MyLoans() {
           status: a.status,
           product_id: a.product_id ?? null,
           productName: productName(a.product_id ?? null),
-          amount: outstanding,
-          amount_label: 'Outstanding Balance',
+          amount: a.principal ?? null,
+          amount_label: 'Principal',
           paid: totalPaid,
           disbursedAt,
           created_at: a.created_at ?? null,
@@ -219,7 +218,7 @@ export default function MyLoans() {
           status: app.status,
           product_id: app.product_id ?? null,
           productName: productName(app.product_id ?? null),
-          amount: Number(app.requested_amount) ? Number(app.requested_amount) * 100 : null,
+          amount: app.requested_amount ? Number(app.requested_amount) : null,
           amount_label: 'Requested Amount',
           paid: null,
           disbursedAt: null,
@@ -307,7 +306,7 @@ export default function MyLoans() {
         const app = appById.get(activeLoan.applicationId)
         if (app) {
           if (activeLoan.amount_outstanding_kobo == null && app.requested_amount != null) {
-            activeLoan.amount_outstanding_kobo = Number(app.requested_amount) * 100
+            activeLoan.amount_outstanding_kobo = app.requested_amount ? Number(app.requested_amount) : null
           }
           if (!activeLoan.disbursed_at) {
             activeLoan.disbursed_at = app.created_at ?? null
@@ -608,7 +607,7 @@ export default function MyLoans() {
         r.amount == null ? (
           <span className="text-muted">—</span>
         ) : (
-          <span className="font-semibold text-navy-900">{formatNairaFromKobo(r.amount)}</span>
+          <span className="font-semibold text-navy-900">{formatNaira(r.amount)}</span>
         ),
     },
     {
@@ -625,7 +624,7 @@ export default function MyLoans() {
         r.paid == null ? (
           <span className="text-muted">—</span>
         ) : (
-          <span className="text-muted">{formatNairaFromKobo(r.paid)}</span>
+          <span className="text-muted">{formatNaira(r.paid)}</span>
         ),
     },
     {
@@ -720,11 +719,11 @@ export default function MyLoans() {
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <div className="rounded-lg bg-white p-3">
                   <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">Outstanding</span>
-                  <p className="mt-0.5 font-mono font-bold text-red-700">{outstanding != null ? formatNairaFromKobo(outstanding) : '—'}</p>
+                  <p className="mt-0.5 font-mono font-bold text-red-700">{outstanding != null ? formatNaira(outstanding) : '—'}</p>
                 </div>
                 <div className="rounded-lg bg-white p-3">
                   <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#667085]">Total Paid</span>
-                  <p className="mt-0.5 font-mono font-bold text-[#166534]">{totalPaid != null ? formatNairaFromKobo(totalPaid) : '—'}</p>
+                  <p className="mt-0.5 font-mono font-bold text-[#166534]">{totalPaid != null ? formatNaira(totalPaid) : '—'}</p>
                 </div>
                 <div className="rounded-lg bg-white p-3 border border-[#0B2F5B]">
                   <span className="block text-[10px] font-extrabold uppercase tracking-wider text-[#0B2F5B]">Payout Verified</span>
@@ -899,7 +898,7 @@ export default function MyLoans() {
             {payNowSuccess && (
               <div className="mb-4 rounded-lg border border-[#22C55E]/30 bg-[#F0FDF4]/60 px-3 py-2 text-xs text-[#166534]">
                 {payNowSuccess.message} <br />
-                New outstanding balance: <span className="font-mono font-bold">{formatNairaFromKobo(payNowSuccess.newBalanceKobo)}</span>
+                New outstanding balance: <span className="font-mono font-bold">{formatNaira(payNowSuccess.newBalanceKobo)}</span>
               </div>
             )}
 
@@ -941,7 +940,7 @@ export default function MyLoans() {
                   className="w-full rounded-lg border border-[#DCE5F1] bg-[#F8FAFD] px-3 py-2.5 text-sm text-navy-900 focus:border-[#0B2F5B] focus:outline-none"
                 />
                 <p className="text-[10px] text-[#667085]">
-                  Outstanding balance: {outstanding != null ? formatNairaFromKobo(outstanding) : '—'}
+                  Outstanding balance: {outstanding != null ? formatNaira(outstanding) : '—'}
                 </p>
                 <Button
                   type="button"
