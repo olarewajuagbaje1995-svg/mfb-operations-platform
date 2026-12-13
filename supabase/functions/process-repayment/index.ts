@@ -90,6 +90,35 @@ function resolveMockRepayment(params: {
   }
 }
 
+// Resolve the loan account a repayment is recorded against: an exact
+// loan_account_id match first, then fall back to application_id so a repayment
+// against an active_loan application still lands on its loan account (the
+// active loan may be exposed only as an application row with no visible
+// loan_account yet).
+async function resolveLoanAccount(
+  admin: ReturnType<typeof supabaseAdmin>,
+  loanAccountId: string | undefined,
+  applicationId: string | undefined,
+): Promise<string | null> {
+  if (loanAccountId) {
+    const { data: acct } = await admin
+      .from('loan_accounts')
+      .select('id')
+      .eq('id', loanAccountId)
+      .maybeSingle()
+    if (acct?.id) return acct.id
+  }
+  if (applicationId) {
+    const { data: acct } = await admin
+      .from('loan_accounts')
+      .select('id')
+      .eq('application_id', applicationId)
+      .maybeSingle()
+    if (acct?.id) return acct.id
+  }
+  return null
+}
+
 // ---------------------------------------------------------------------------
 // Main handler
 // ---------------------------------------------------------------------------
@@ -152,16 +181,10 @@ serve(async (req) => {
     try {
       const admin = supabaseAdmin()
 
-      // Resolve loan account from application_id if needed.
-      let targetLoanAccountId = loanAccountId
-      if (!targetLoanAccountId && applicationId) {
-        const { data: acct } = await admin
-          .from('loan_accounts')
-          .select('id')
-          .eq('application_id', applicationId)
-          .maybeSingle()
-        targetLoanAccountId = acct?.id ?? null
-      }
+      // Resolve the loan account: exact id match first, then fall back to the
+      // linked application_id (an active loan may be exposed only as an
+      // application with no visible loan_account row yet).
+      const targetLoanAccountId = await resolveLoanAccount(admin, loanAccountId, applicationId)
       if (!targetLoanAccountId) {
         return json({ error: 'Loan account not found.' }, 404, req)
       }
@@ -281,16 +304,10 @@ serve(async (req) => {
       return json({ error: 'Authentication failed' }, 401, req)
     }
 
-    // Resolve loan account from loan_account_id or application_id.
-    let targetLoanAccountId = loanAccountId
-    if (!targetLoanAccountId && applicationId) {
-      const { data: acct } = await admin
-        .from('loan_accounts')
-        .select('id')
-        .eq('application_id', applicationId)
-        .maybeSingle()
-      targetLoanAccountId = acct?.id ?? null
-    }
+    // Resolve the loan account: exact id match first, then fall back to the
+    // linked application_id (an active loan may be exposed only as an
+    // application with no visible loan_account row yet).
+    const targetLoanAccountId = await resolveLoanAccount(admin, loanAccountId, applicationId)
     if (!targetLoanAccountId) {
       return json({ error: 'Loan account not found.' }, 404, req)
     }

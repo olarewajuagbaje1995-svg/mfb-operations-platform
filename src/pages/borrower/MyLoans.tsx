@@ -7,7 +7,7 @@
 // customer_id = auth.uid() or applicant_user_id = auth.uid(). No other
 // borrower's data is ever returned.
 //
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Info } from 'lucide-react'
 import { useNavigate } from 'react-router-dom'
 import { supabase } from '@/lib/supabase'
@@ -99,6 +99,10 @@ export default function MyLoans() {
     full_name: string | null
   } | null>(null)
   const [activeLoan, setActiveLoan] = useState<ActiveLoan | null>(null)
+  // Holds the latest resolved active loan. The redirect verification runs once
+  // on mount against a first-render closure, so it reads the loaded loan from
+  // this ref instead of a stale `activeLoan` value.
+  const activeLoanRef = useRef<ActiveLoan | null>(null)
   // Payout verification: reflects the verified payout bank account on the
   // application (preferred) or the customer profile.
   const [payoutVerified, setPayoutVerified] = useState(false)
@@ -334,6 +338,7 @@ export default function MyLoans() {
       setCustomer(customerData ?? null)
       setInProgressApplication(inProgressApplication ?? null)
       setPayoutVerified(payoutVerified)
+      activeLoanRef.current = activeLoan
       setActiveLoan(activeLoan)
     } catch (err: any) {
       setError(err.message || 'Failed to load your loans and applications.')
@@ -426,8 +431,10 @@ export default function MyLoans() {
   async function recordRepayment(params: {
     reference: string
     amountKobo: number
+    loanAccountId: string
+    applicationId?: string
   }): Promise<boolean> {
-    if (!activeLoan) {
+    if (!params.loanAccountId) {
       setPayNowError('No active loan to record the repayment against.')
       return false
     }
@@ -435,8 +442,8 @@ export default function MyLoans() {
     setPayNowError(null)
     try {
       const result = await processRepayment({
-        loanAccountId: activeLoan.id,
-        applicationId: activeLoan.applicationId ?? undefined,
+        loanAccountId: params.loanAccountId,
+        applicationId: params.applicationId,
         amountKobo: params.amountKobo,
         reference: params.reference,
         paymentMethod: 'online_provider',
@@ -476,7 +483,12 @@ export default function MyLoans() {
 
       // Step 2: Record the repayment via processRepaymentService.
       const amountKobo = Number(payNowAmount) * 100
-      await recordRepayment({ reference: payNowPaymentReference, amountKobo })
+      await recordRepayment({
+        reference: payNowPaymentReference,
+        amountKobo,
+        loanAccountId: activeLoan!.id,
+        applicationId: activeLoan.applicationId ?? undefined,
+      })
     } catch (err: any) {
       setPayNowError(err.message || 'Repayment verification failed. Please try again.')
     } finally {
@@ -510,7 +522,21 @@ export default function MyLoans() {
           setPayNowError('Could not determine the paid amount from Monnify.')
           return
         }
-        await recordRepayment({ reference: paymentReference, amountKobo })
+        // Ensure the borrower's loans are loaded (and hence activeLoanRef is
+        // populated) before recording against the resolved active loan. This
+        // effect runs once on mount, so it cannot rely on a stale closure.
+        await reload()
+        const currentLoan = activeLoanRef.current
+        if (!currentLoan?.id) {
+          setPayNowError('No active loan to record the repayment against.')
+          return
+        }
+        await recordRepayment({
+          reference: paymentReference,
+          amountKobo,
+          loanAccountId: currentLoan.id,
+          applicationId: currentLoan.applicationId ?? undefined,
+        })
       } catch (err: any) {
         setPayNowError(err.message || 'Redirect payment verification failed.')
       } finally {
