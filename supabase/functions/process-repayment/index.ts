@@ -55,6 +55,57 @@ function json(data: unknown, status = 200, request?: Request): Response {
   })
 }
 
+// repayment methods allowed by the repayments_method_check constraint:
+// ['simulated_cash', 'simulated_transfer', 'virtual_account', 'bank_transfer', 'card', 'online', 'test_sandbox']
+function normalizePaymentMethod(method: string | undefined): string {
+  const m = (method ?? '').trim().toLowerCase()
+  switch (m) {
+    case 'monnify':
+    case 'monnify_checkout':
+    case 'online_provider':
+    case 'online':
+      return 'online'
+    case 'card':
+    case 'credit_card':
+    case 'debit_card':
+      return 'card'
+    case 'bank_transfer':
+    case 'transfer':
+    case 'virtual_account':
+      return 'bank_transfer'
+    case 'simulated_cash':
+    case 'simulated_transfer':
+    case 'test_sandbox':
+      return m
+    default:
+      return 'online'
+  }
+}
+
+// repayment statuses allowed by the repayments_status_check constraint:
+// ['pending', 'processing', 'settled', 'failed', 'reversed']
+function normalizeStatus(status: string | undefined): string {
+  const s = (status ?? '').trim().toLowerCase()
+  switch (s) {
+    case 'success':
+    case 'completed':
+    case 'settled':
+      return 'settled'
+    case 'processing':
+      return 'processing'
+    case 'pending':
+      return 'pending'
+    case 'failed':
+    case 'rejected':
+      return 'failed'
+    case 'reversed':
+    case 'refunded':
+      return 'reversed'
+    default:
+      return 'pending'
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Deterministic test-mode repayment (no network, no secrets).
 // ---------------------------------------------------------------------------
@@ -205,7 +256,12 @@ serve(async (req) => {
     return json({ error: 'reference is required' }, 400, req)
   }
 
-  const finalIdempotencyKey = idempotencyKey || `repay-${reference}`
+  const finalIdempotencyKey = (() => {
+    const k = (idempotencyKey || `repay-${reference}`).trim()
+    if (k.length < 16) return `repay-${reference}`
+    if (k.length > 80) return k.slice(0, 80)
+    return k
+  })()
 
   // -----------------------------------------------------------------------
   // Test mode: deterministic repayment without network or secrets.
@@ -261,9 +317,9 @@ serve(async (req) => {
         application_id: applicationId || null,
         amount_kobo: amountKobo,
         currency: 'NGN',
-        payment_method: paymentMethod ?? 'mock',
+        payment_method: normalizePaymentMethod(paymentMethod),
         reference,
-        status: mock.body.status === 'success' ? 'completed' : 'failed',
+        status: normalizeStatus(mock.body.status === 'success' ? 'settled' : 'failed'),
         provider_reference: mock.body.paymentReference,
         paid_at: new Date().toISOString(),
         created_at: new Date().toISOString(),
@@ -400,9 +456,9 @@ serve(async (req) => {
       application_id: acct.application_id,
       amount_kobo: amountKobo,
       currency: 'NGN',
-      payment_method: paymentMethod ?? 'bank_transfer',
+      payment_method: normalizePaymentMethod(paymentMethod),
       reference,
-      status: 'completed',
+      status: normalizeStatus('settled'),
       provider_reference: null,
       paid_at: new Date().toISOString(),
       created_at: new Date().toISOString(),

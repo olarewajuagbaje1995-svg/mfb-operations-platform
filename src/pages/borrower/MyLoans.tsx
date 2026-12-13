@@ -451,7 +451,7 @@ export default function MyLoans() {
         applicationId: params.applicationId,
         amountKobo: params.amountKobo,
         reference: params.reference,
-        paymentMethod: 'online_provider',
+        paymentMethod: 'online',
       })
       setPayNowSuccess({ message: result.message, newBalanceKobo: result.newBalanceKobo })
       setPayNowAmount('')

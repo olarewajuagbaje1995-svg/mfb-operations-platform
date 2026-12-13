@@ -77,6 +77,33 @@ export interface VerifyRepaymentResult {
 
 const NOW = () => new Date().toISOString()
 
+// repayment methods allowed by the repayments_method_check constraint:
+// ['simulated_cash', 'simulated_transfer', 'virtual_account', 'bank_transfer', 'card', 'online', 'test_sandbox']
+function normalizePaymentMethod(method: string | undefined): string {
+  const m = (method ?? '').trim().toLowerCase()
+  switch (m) {
+    case 'monnify':
+    case 'monnify_checkout':
+    case 'online_provider':
+    case 'online':
+      return 'online'
+    case 'card':
+    case 'credit_card':
+    case 'debit_card':
+      return 'card'
+    case 'bank_transfer':
+    case 'transfer':
+    case 'virtual_account':
+      return 'bank_transfer'
+    case 'simulated_cash':
+    case 'simulated_transfer':
+    case 'test_sandbox':
+      return m
+    default:
+      return 'online'
+  }
+}
+
 const MONNIFY_GATEWAY_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/monnify-gateway`
 
 function isNetworkFailure(err: any): boolean {
@@ -97,7 +124,12 @@ async function testModeFallback(
   const { loanAccountId, applicationId, reference, idempotencyKey, paymentMethod } = params
   // Normalize to whole kobo so bigint columns never receive a float.
   const amountKobo = Math.round(params.amountKobo)
-  const key = idempotencyKey ?? `repay-${reference}`
+  const key = (() => {
+    const k = (idempotencyKey ?? `repay-${reference}`).trim()
+    if (k.length < 16) return `repay-${reference}`
+    if (k.length > 80) return k.slice(0, 80)
+    return k
+  })()
   const now = NOW()
 
   if (!loanAccountId) throw new Error('Repayment failed: no loan account specified.')
@@ -161,7 +193,7 @@ async function testModeFallback(
       // amount is Naira (numeric column) — round to 2 dp to avoid float noise.
       amount: Math.round(amountNgn * 100) / 100,
       amount_kobo: Math.round(amountNgn * 100),
-      method: paymentMethod ?? 'bank_transfer',
+      method: normalizePaymentMethod(paymentMethod),
       recorded_by: userId,
       idempotency_key: key,
       note: 'Recorded in test mode (process-repayment Edge Function not deployed).',
@@ -256,7 +288,7 @@ async function testModeFallback(
         amount_kobo: amountKobo,
         reference,
         idempotency_key: key,
-        payment_method: paymentMethod ?? 'bank_transfer',
+        payment_method: normalizePaymentMethod(paymentMethod),
         new_balance_kobo: outstandingKobo,
         paid_total_kobo: paidTotal,
       },
@@ -307,7 +339,7 @@ export async function processRepayment(
         amount_kobo: amountKobo,
         reference,
         idempotency_key: idempotencyKey ?? `repay-${reference}`,
-        payment_method: paymentMethod ?? 'bank_transfer',
+        payment_method: normalizePaymentMethod(paymentMethod),
       }),
     })
 
