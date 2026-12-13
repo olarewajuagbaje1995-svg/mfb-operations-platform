@@ -527,13 +527,18 @@ async function monnifyInitTransaction(
 }
 
 // GET /api/v2/transactions/{reference}
+// Works with Monnify's own transactionReference (MNFY|...). Falls back to the
+// v1 merchant transactions query endpoint (which accepts the merchant
+// paymentReference, REPAY-...) when the v2 lookup returns 404.
 async function monnifyVerifyTransaction(
   fetch: typeof globalThis.fetch,
-  transactionReference: string,
+  reference: string,
 ): Promise<{
   ok: boolean
   status?: string
   amount?: number
+  transactionReference?: string
+  paymentReference?: string
   httpStatus?: number
   raw?: unknown
   error?: string
@@ -541,15 +546,59 @@ async function monnifyVerifyTransaction(
 }> {
   const auth = await monnifyAccessToken(fetch)
   if (!auth.token) return { ok: false, error: auth.error, diagnostic: auth.diagnostic }
+
+  // ------------------------------------------------------------------
+  // 1. v2 transactions endpoint — accepts Monnify transactionReference (MNFY|...)
+  // ------------------------------------------------------------------
+  let v2Res: Response | null = null
+  let v2Body: any = null
+  try {
+    v2Res = await fetch(
+      `${MONNIFY_BASE_URL}/api/v2/transactions/${encodeURIComponent(reference)}`,
+      { method: 'GET', headers: monnifyHeaders(auth.token) },
+    )
+    v2Body = (await v2Res.json().catch(() => ({}))) as any
+    if (v2Res.ok && v2Body?.requestSuccessful !== false) {
+      const data = unwrapMonnify(v2Body)
+      return {
+        ok: true,
+        status: normalizePaymentStatus(data.paymentStatus ?? data.status),
+        amount: data.amountPaid ?? data.amount ?? null,
+        transactionReference: data.transactionReference ?? null,
+        paymentReference: data.paymentReference ?? null,
+        raw: v2Body,
+      }
+    }
+  } catch (err: any) {
+    console.error(
+      `monnify-gateway verify_repayment v2 lookup failed for reference ${reference}:`,
+      err?.message || err,
+    )
+  }
+
+  // If v2 returned a non-404 error, surface it rather than falling through.
+  if (v2Res && v2Res.status !== 404) {
+    return {
+      ok: false,
+      error: v2Body?.responseMessage || `Verify transaction failed (${v2Res.status})`,
+      httpStatus: v2Res.status,
+      raw: v2Body,
+      diagnostic: { status: v2Res.status, reference },
+    }
+  }
+
+  // ------------------------------------------------------------------
+  // 2. v1 merchant transactions query endpoint — accepts paymentReference (REPAY-...)
+  // ------------------------------------------------------------------
   try {
     const res = await fetch(
-      `${MONNIFY_BASE_URL}/api/v2/transactions/${encodeURIComponent(transactionReference)}`,
+      `${MONNIFY_BASE_URL}/api/v1/merchant/transactions/query?paymentReference=${encodeURIComponent(reference)}`,
       { method: 'GET', headers: monnifyHeaders(auth.token) },
     )
     const body = (await res.json().catch(() => ({}))) as any
     if (!res.ok || body?.requestSuccessful === false) {
       console.error(
-        `monnify-gateway verify_repayment failed for reference ${transactionReference}:`,
+        `monnify-gateway verify_repayment v1 query failed for paymentReference ${reference}:`,
         {
           httpStatus: res.status,
           statusText: res.statusText,
@@ -560,10 +609,10 @@ async function monnifyVerifyTransaction(
       )
       return {
         ok: false,
-        error: body?.responseMessage || `Verify transaction failed (${res.status})`,
+        error: body?.responseMessage || `Transaction query failed (${res.status})`,
         httpStatus: res.status,
         raw: body,
-        diagnostic: { status: res.status, reference: transactionReference },
+        diagnostic: { status: res.status, paymentReference: reference },
       }
     }
     const data = unwrapMonnify(body)
@@ -571,14 +620,16 @@ async function monnifyVerifyTransaction(
       ok: true,
       status: normalizePaymentStatus(data.paymentStatus ?? data.status),
       amount: data.amountPaid ?? data.amount ?? null,
+      transactionReference: data.transactionReference ?? null,
+      paymentReference: data.paymentReference ?? null,
       raw: body,
     }
   } catch (err: any) {
     console.error(
-      `monnify-gateway verify_repayment request failed for reference ${transactionReference}:`,
+      `monnify-gateway verify_repayment v1 query request failed for paymentReference ${reference}:`,
       err?.message || err,
     )
-    return { ok: false, error: err?.message || 'Verify transaction request failed' }
+    return { ok: false, error: err?.message || 'Transaction query request failed' }
   }
 }
 
@@ -935,7 +986,8 @@ serve(async (req) => {
                 provider: PROVIDER,
                 mode: GATEWAY_MODE,
                 action,
-                transactionReference: alternate,
+                transactionReference: fallback.transactionReference ?? alternate,
+                paymentReference: fallback.paymentReference ?? null,
                 status: fallback.status ?? null,
                 amount: fallback.amount ?? null,
                 raw: fallback.raw,
@@ -971,7 +1023,8 @@ serve(async (req) => {
           provider: PROVIDER,
           mode: GATEWAY_MODE,
           action: 'verify_repayment',
-          transactionReference: primary,
+          transactionReference: result.transactionReference ?? primary,
+          paymentReference: result.paymentReference ?? null,
           status: result.status ?? null,
           amount: result.amount ?? null,
           raw: result.raw,
