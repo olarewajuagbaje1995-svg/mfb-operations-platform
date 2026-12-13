@@ -17,7 +17,7 @@ import {
 import { calculateSchedule, type ScheduleInput } from '@/services/repayment/calculation'
 import { Alert } from '@/components/feedback'
 import { Button } from '@/components/Button'
-import { formatNaira, formatDate } from '@/utils/format'
+import { formatNairaFromKobo, formatDate } from '@/utils/format'
 
 const STATUS_COLOURS: Record<string, string> = {
   upcoming: 'bg-slate-100 text-slate-600',
@@ -154,7 +154,7 @@ export default function RepaymentSchedulePage() {
                 <option value="">Choose a loan account</option>
                 {loanAccounts.map((a) => (
                   <option key={a.id} value={a.id}>
-                    {a.reference} · {formatNaira(a.principalAmountKobo)} · {a.status}
+                    {a.reference} · {formatNairaFromKobo(a.principalAmountKobo)} · {a.status}
                   </option>
                 ))}
               </select>
@@ -176,8 +176,8 @@ export default function RepaymentSchedulePage() {
             <p className="text-xs text-muted">Selected account</p>
             <p className="font-mono font-bold text-ink">{selected.reference}</p>
             <p className="text-xs text-muted">
-              Principal {formatNaira(selected.principalAmountKobo)} · Outstanding{' '}
-              {formatNaira(selected.amountOutstandingKobo)} · Paid {formatNaira(selected.totalPaidKobo)}
+              Principal {formatNairaFromKobo(selected.principalAmountKobo)} · Outstanding{' '}
+              {formatNairaFromKobo(selected.amountOutstandingKobo)} · Paid {formatNairaFromKobo(selected.totalPaidKobo)}
             </p>
           </div>
         )}
@@ -197,11 +197,11 @@ export default function RepaymentSchedulePage() {
             <div className="grid grid-cols-2 gap-2 text-sm">
               <div className="bg-slate-50 p-2 rounded">
                 <p className="text-xs text-muted">Total due</p>
-                <p className="font-mono font-bold text-ink">{formatNaira(totals.due)}</p>
+                <p className="font-mono font-bold text-ink">{formatNairaFromKobo(totals.due)}</p>
               </div>
               <div className="bg-slate-50 p-2 rounded">
                 <p className="text-xs text-muted">Total paid</p>
-                <p className="font-mono font-bold text-ink">{formatNaira(totals.paid)}</p>
+                <p className="font-mono font-bold text-ink">{formatNairaFromKobo(totals.paid)}</p>
               </div>
             </div>
           </div>
@@ -232,16 +232,16 @@ export default function RepaymentSchedulePage() {
                       <td className="p-3 font-mono text-xs text-navy-900">{it.installmentNumber}</td>
                       <td className="p-3 text-xs text-ink">{formatDate(it.dueDate)}</td>
                       <td className="p-3 text-right font-mono text-xs text-ink">
-                        {formatNaira(it.principalDueKobo)}
+                        {formatNairaFromKobo(it.principalDueKobo)}
                       </td>
                       <td className="p-3 text-right font-mono text-xs text-ink">
-                        {formatNaira(it.interestDueKobo)}
+                        {formatNairaFromKobo(it.interestDueKobo)}
                       </td>
                       <td className="p-3 text-right font-mono text-xs text-ink">
-                        {formatNaira(it.totalDueKobo)}
+                        {formatNairaFromKobo(it.totalDueKobo)}
                       </td>
                       <td className="p-3 text-right font-mono text-xs text-ink">
-                        {formatNaira(it.amountPaidKobo)}
+                        {formatNairaFromKobo(it.amountPaidKobo)}
                       </td>
                       <td className="p-3">
                         <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${STATUS_COLOURS[it.status] ?? 'bg-slate-100 text-slate-600'}`}>

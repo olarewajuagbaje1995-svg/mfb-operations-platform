@@ -568,18 +568,43 @@ export async function fetchDailyPortfolioSnapshots(
 }
 
 // ---------------------------------------------------------------------------
-// DPD bucket summary (computed backend-side from assignments; read helper)
+// DPD bucket summary (computed from loan accounts with outstanding balances)
 // ---------------------------------------------------------------------------
 
 export async function fetchDpdBucketSummary(
   orgId: string
 ): Promise<DpdBucketSummary[]> {
-  const { data, error } = await supabase
-    .from('collections_assignments')
-    .select('dpd_bucket')
+  // Active loan accounts with an outstanding principal balance.
+  const { data: loanAccounts, error: laError } = await supabase
+    .from('loan_accounts')
+    .select('id, amount_outstanding_kobo')
     .eq('org_id', orgId)
-    .eq('status', 'active')
-  if (error) throw new Error(error.message || 'Failed to fetch DPD bucket summary.')
+    .in('status', ['active', 'active_loan'])
+  if (laError) throw new Error(laError.message || 'Failed to fetch DPD bucket summary.')
+
+  const outstandingLoans = (loanAccounts ?? []).filter(
+    (la) => Number(la.amount_outstanding_kobo ?? 0) > 0
+  )
+
+  // Repayment schedules for those loan accounts, to compute days-past-due.
+  const loanIds = outstandingLoans.map((la) => la.id)
+  let schedulesByLoan: Record<string, any[]> = {}
+  if (loanIds.length > 0) {
+    const { data: schedules, error: schedError } = await supabase
+      .from('repayment_schedule')
+      .select('loan_account_id, due_date, amount_due_kobo, amount_paid_kobo')
+      .in('loan_account_id', loanIds)
+    if (schedError) throw new Error(schedError.message || 'Failed to fetch repayment schedules.')
+    for (const row of schedules ?? []) {
+      schedulesByLoan[row.loan_account_id] = [
+        ...(schedulesByLoan[row.loan_account_id] ?? []),
+        row,
+      ]
+    }
+  }
+
+  const today = new Date().toISOString().slice(0, 10)
+  const msPerDay = 1000 * 60 * 60 * 24
 
   const buckets = ['current', '1-30', '31-60', '61-90', '90+']
   const summary = buckets.map((bucket) => ({
@@ -588,11 +613,32 @@ export async function fetchDpdBucketSummary(
     outstandingPrincipalKobo: 0,
   }))
 
-  for (const row of data ?? []) {
-    const bucket = row.dpd_bucket ?? 'current'
+  for (const la of outstandingLoans) {
+    const schedules = schedulesByLoan[la.id] ?? []
+    const overdue = schedules.filter(
+      (r) =>
+        Number(r.amount_paid_kobo ?? 0) < Number(r.amount_due_kobo ?? 0) &&
+        r.due_date <= today
+    )
+    const maxDpd = overdue.reduce(
+      (max, r) =>
+        Math.max(max, Math.round((Date.parse(today) - Date.parse(r.due_date)) / msPerDay)),
+      0
+    )
+
+    let bucket = 'current'
+    if (maxDpd >= 90) bucket = '90+'
+    else if (maxDpd >= 60) bucket = '61-90'
+    else if (maxDpd >= 30) bucket = '31-60'
+    else if (maxDpd >= 1) bucket = '1-30'
+
     const entry = summary.find((s) => s.bucket === bucket)
-    if (entry) entry.loanCount += 1
+    if (entry) {
+      entry.loanCount += 1
+      entry.outstandingPrincipalKobo += Number(la.amount_outstanding_kobo ?? 0)
+    }
   }
+
   return summary
 }
 
@@ -622,7 +668,7 @@ export async function fetchCollectionsLoanAccounts(
           customers (full_name, customer_number)
         `)
         .eq('org_id', orgId)
-        .eq('status', 'active_loan')
+        .in('status', ['active', 'active_loan'])
         .order('loan_ref', { ascending: true }),
     () =>
       supabase
@@ -632,7 +678,7 @@ export async function fetchCollectionsLoanAccounts(
           customers (full_name, customer_number)
         `)
         .eq('org_id', orgId)
-        .eq('status', 'active_loan')
+        .in('status', ['active', 'active_loan'])
   )
   return rows.map((row: any) => ({
     id: row.id,

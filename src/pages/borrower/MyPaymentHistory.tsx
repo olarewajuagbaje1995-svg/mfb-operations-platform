@@ -9,7 +9,7 @@ import { useSearchParams } from 'react-router-dom'
 import { supabase } from '@/lib/supabase'
 import { DataTable, type Column } from '@/components/DataTable'
 import { Spinner, Alert, EmptyState } from '@/components/feedback'
-import { formatNaira, formatDate } from '@/utils/format'
+import { formatNaira, formatNairaFromKobo, formatDate } from '@/utils/format'
 
 export default function MyPaymentHistory() {
   const [searchParams] = useSearchParams()
@@ -56,7 +56,7 @@ export default function MyPaymentHistory() {
     {
       key: 'amount',
       header: 'Amount',
-      render: (r) => <span className="font-semibold text-navy-900">{formatNaira(r.amount_kobo ?? r.amount ?? 0)}</span>,
+      render: (r) => <span className="font-semibold text-navy-900">{r.amount_kobo != null ? formatNairaFromKobo(r.amount_kobo) : formatNaira(r.amount ?? 0)}</span>,
     },
     {
       key: 'method',
