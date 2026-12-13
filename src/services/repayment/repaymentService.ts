@@ -289,9 +289,12 @@ export async function fetchLoanAccounts(orgId: string): Promise<Array<{
 
 /**
  * Backfill repayment schedules for active loan accounts that have no
- * `repayment_schedule` rows yet. Idempotent: `generateRepaymentSchedule`
- * regenerates instalments on re-run, so calling it for accounts that already
- * have schedules is safe.
+ * `repayment_schedule` rows AND no repayments recorded yet.
+ *
+ * Safety: `generateRepaymentSchedule` deletes and regenerates all instalments
+ * and resets `amount_outstanding_kobo` / `total_paid_kobo`, so we must never
+ * call it for loans that already have schedule rows or repayments — that would
+ * wipe payment history and reset outstanding balances.
  *
  * Returns the number of schedules generated and skipped.
  */
@@ -304,24 +307,32 @@ export async function backfillRepaymentSchedules(
       Number(la.amountOutstandingKobo ?? 0) > 0
   )
 
-  // Find which loan accounts already have repayment_schedule rows.
   const loanIds = activeWithBalance.map((la) => la.id)
+
+  // Find which loan accounts already have repayment_schedule rows or repayments.
+  // Loans with either must be skipped — regenerating would reset balances
+  // and delete payment history.
   let scheduledLoanIds: Set<string> = new Set()
+  let repaidLoanIds: Set<string> = new Set()
   if (loanIds.length > 0) {
-    const { data: schedules, error: schedError } = await supabase
-      .from('repayment_schedule')
-      .select('loan_account_id')
-      .in('loan_account_id', loanIds)
-    if (schedError) throw new Error(schedError.message || 'Failed to fetch repayment schedules.')
-    for (const row of schedules ?? []) {
+    const [schedulesResult, repaymentsResult] = await Promise.all([
+      supabase.from('repayment_schedule').select('loan_account_id').in('loan_account_id', loanIds),
+      supabase.from('repayments').select('loan_account_id').in('loan_account_id', loanIds),
+    ])
+    if (schedulesResult.error) throw new Error(schedulesResult.error.message || 'Failed to fetch repayment schedules.')
+    if (repaymentsResult.error) throw new Error(repaymentsResult.error.message || 'Failed to fetch repayments.')
+    for (const row of schedulesResult.data ?? []) {
       scheduledLoanIds.add(row.loan_account_id)
+    }
+    for (const row of repaymentsResult.data ?? []) {
+      repaidLoanIds.add(row.loan_account_id)
     }
   }
 
   let generated = 0
   let skipped = 0
   for (const la of activeWithBalance) {
-    if (scheduledLoanIds.has(la.id)) {
+    if (scheduledLoanIds.has(la.id) || repaidLoanIds.has(la.id)) {
       skipped += 1
       continue
     }

@@ -588,14 +588,13 @@ export async function fetchDpdBucketSummary(
 
   // Repayment schedules for those loan accounts, to compute days-past-due.
   // The live repayment_schedule stores amounts in Naira (`amount_due`,
-  // `amount_paid`); some schema variants may also carry `_kobo` columns.
-  // Coalesce both and convert Naira to kobo where needed.
+  // `amount_paid`). Convert to kobo (*100) where needed.
   const loanIds = outstandingLoans.map((la) => la.id)
   let schedulesByLoan: Record<string, any[]> = {}
   if (loanIds.length > 0) {
     const { data: schedules, error: schedError } = await supabase
       .from('repayment_schedule')
-      .select('loan_account_id, due_date, amount_due_kobo, amount_due, amount_paid_kobo, amount_paid')
+      .select('loan_account_id, due_date, amount_due, amount_paid')
       .in('loan_account_id', loanIds)
     if (schedError) throw new Error(schedError.message || 'Failed to fetch repayment schedules.')
     for (const row of schedules ?? []) {
@@ -619,10 +618,9 @@ export async function fetchDpdBucketSummary(
   for (const la of outstandingLoans) {
     const schedules = schedulesByLoan[la.id] ?? []
     const overdue = schedules.filter((r) => {
-      const amountDueRaw = Number(r.amount_due_kobo ?? r.amount_due ?? 0)
-      const amountDueKobo = r.amount_due_kobo != null ? amountDueRaw : amountDueRaw * 100
-      const amountPaidRaw = Number(r.amount_paid_kobo ?? r.amount_paid ?? 0)
-      const amountPaidKobo = r.amount_paid_kobo != null ? amountPaidRaw : amountPaidRaw * 100
+      // Live schema stores amounts in Naira (amount_due, amount_paid); convert to kobo.
+      const amountDueKobo = Number(r.amount_due ?? 0) * 100
+      const amountPaidKobo = Number(r.amount_paid ?? 0) * 100
       return amountPaidKobo < amountDueKobo && r.due_date <= today
     })
     const maxDpd = overdue.reduce(
