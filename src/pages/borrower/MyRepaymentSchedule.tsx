@@ -11,6 +11,8 @@ import { supabase } from '@/lib/supabase'
 import { DataTable, type Column } from '@/components/DataTable'
 import { Spinner, Alert, EmptyState } from '@/components/feedback'
 import { formatNairaFromKobo, formatDate } from '@/utils/format'
+import { useAuth } from '@/features/auth/useAuth'
+import { backfillRepaymentSchedules } from '@/services/repayment/repaymentService'
 
 function nextUnpaidInstalment(schedules: any[]) {
   const unpaid = schedules.filter(
@@ -47,6 +49,8 @@ function countdownTo(dueDate: string) {
 }
 
 export default function MyRepaymentSchedule() {
+  const { activeOrg } = useAuth()
+  const orgId = activeOrg?.orgId ?? null
   const [searchParams] = useSearchParams()
   const navigate = useNavigate()
   const loanFilter = searchParams.get('loan') || undefined
@@ -64,6 +68,17 @@ export default function MyRepaymentSchedule() {
       try {
         setLoading(true)
         setError(null)
+
+        // Backfill repayment schedules for active loan accounts that lack them,
+        // so the borrower sees TOTAL DUE / TOTAL PAID / OUTSTANDING.
+        if (orgId) {
+          try {
+            await backfillRepaymentSchedules(orgId)
+          } catch (backfillErr) {
+            console.error('Repayment schedule backfill failed (non-blocking):', backfillErr)
+          }
+        }
+
         let query = supabase.from('repayment_schedule').select('*').order('instalment_no', { ascending: true })
         if (loanFilter) query = query.eq('loan_account_id', loanFilter)
         // RLS filters to this borrower's own loans only.
@@ -101,7 +116,7 @@ export default function MyRepaymentSchedule() {
       cancelled = true
       if (timer) clearInterval(timer)
     }
-  }, [loanFilter, nextDue])
+  }, [loanFilter, nextDue, orgId])
 
   if (loading) return <Spinner label="Loading your repayment schedule…" />
   if (error) return <Alert tone="error">{error}</Alert>

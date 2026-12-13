@@ -286,3 +286,53 @@ export async function fetchLoanAccounts(orgId: string): Promise<Array<{
     interestMethod: row.interest_method,
   }))
 }
+
+/**
+ * Backfill repayment schedules for active loan accounts that have no
+ * `repayment_schedule` rows yet. Idempotent: `generateRepaymentSchedule`
+ * regenerates instalments on re-run, so calling it for accounts that already
+ * have schedules is safe.
+ *
+ * Returns the number of schedules generated and skipped.
+ */
+export async function backfillRepaymentSchedules(
+  orgId: string
+): Promise<{ generated: number; skipped: number }> {
+  const loanAccounts = await fetchLoanAccounts(orgId)
+  const activeWithBalance = loanAccounts.filter(
+    (la) => (la.status === 'active' || la.status === 'active_loan') &&
+      Number(la.amountOutstandingKobo ?? 0) > 0
+  )
+
+  // Find which loan accounts already have repayment_schedule rows.
+  const loanIds = activeWithBalance.map((la) => la.id)
+  let scheduledLoanIds: Set<string> = new Set()
+  if (loanIds.length > 0) {
+    const { data: schedules, error: schedError } = await supabase
+      .from('repayment_schedule')
+      .select('loan_account_id')
+      .in('loan_account_id', loanIds)
+    if (schedError) throw new Error(schedError.message || 'Failed to fetch repayment schedules.')
+    for (const row of schedules ?? []) {
+      scheduledLoanIds.add(row.loan_account_id)
+    }
+  }
+
+  let generated = 0
+  let skipped = 0
+  for (const la of activeWithBalance) {
+    if (scheduledLoanIds.has(la.id)) {
+      skipped += 1
+      continue
+    }
+    try {
+      await generateRepaymentSchedule({ loanAccountId: la.id })
+      generated += 1
+    } catch (err: any) {
+      // Skip loans that cannot be scheduled (e.g. no settled disbursement).
+      console.error(`Failed to generate repayment schedule for loan ${la.id}:`, err.message)
+    }
+  }
+
+  return { generated, skipped }
+}
