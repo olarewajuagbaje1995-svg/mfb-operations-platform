@@ -1,8 +1,9 @@
 // Responsibility: Naira and date formatting used everywhere.
 //
-// All monetary amounts in the database are stored as integer kobo.
-// formatNaira() expects a value already in Naira; use formatNairaFromKobo()
-// for raw kobo integers (÷ 100).
+// Amounts in loan_accounts, disbursements and repayments are stored in the
+// database as Naira directly — format them with formatNaira() (never ×100 or ÷100).
+// formatNairaFromKobo() is only for genuine kobo columns such as
+// ledger_entries debit_kobo/credit_kobo (÷ 100).
 const naira = new Intl.NumberFormat('en-NG', {
   style: 'currency',
   currency: 'NGN',
