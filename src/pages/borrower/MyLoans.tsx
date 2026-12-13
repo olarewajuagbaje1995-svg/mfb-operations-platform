@@ -644,6 +644,13 @@ export default function MyLoans() {
 
   return (
     <div className="space-y-6">
+      {/* Surface repayment/verification errors even when the Pay Now modal is
+          closed (e.g. a Monnify redirect that failed to record). The modal
+          renders its own payNowError when open, so this only shows when closed. */}
+      {!payNowOpen && payNowError && (
+        <Alert tone="error">{payNowError}</Alert>
+      )}
+
       {/* =========================================
           Borrower & Loan Details Card (Module 3)
       ========================================= */}

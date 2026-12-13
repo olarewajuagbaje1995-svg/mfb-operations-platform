@@ -91,15 +91,16 @@ function resolveMockRepayment(params: {
 }
 
 // Resolve the loan account a repayment is recorded against: an exact
-// loan_account_id match first, then fall back to application_id so a repayment
-// against an active_loan application still lands on its loan account (the
-// active loan may be exposed only as an application row with no visible
-// loan_account yet).
+// loan_account_id match first, then fall back to application_id. If no
+// loan_accounts row exists yet but the linked loan_application is active_loan /
+// disbursed (i.e. disbursement never created a loan_account row), create one now
+// so the repayment can be recorded against it.
 async function resolveLoanAccount(
   admin: ReturnType<typeof supabaseAdmin>,
   loanAccountId: string | undefined,
   applicationId: string | undefined,
 ): Promise<string | null> {
+  // 1. Exact loan_account_id match.
   if (loanAccountId) {
     const { data: acct } = await admin
       .from('loan_accounts')
@@ -108,6 +109,8 @@ async function resolveLoanAccount(
       .maybeSingle()
     if (acct?.id) return acct.id
   }
+
+  // 2. application_id match on loan_accounts.
   if (applicationId) {
     const { data: acct } = await admin
       .from('loan_accounts')
@@ -116,6 +119,44 @@ async function resolveLoanAccount(
       .maybeSingle()
     if (acct?.id) return acct.id
   }
+
+  // 3. No loan_accounts row yet. Look up the loan application: if it is an
+  //    active_loan / disbursed loan that simply never got a loan_account row
+  //    (e.g. disbursement did not create one), create one now so the repayment
+  //    can be recorded against it. loanAccountId may itself be an application id.
+  const appId = applicationId || loanAccountId
+  if (appId) {
+    const { data: app, error: appError } = await admin
+      .from('loan_applications')
+      .select('*')
+      .eq('id', appId)
+      .maybeSingle()
+    if (appError || !app) return null
+    if (!['active_loan', 'disbursed', 'active'].includes(app.status)) return null
+
+    const amountKobo = Math.round(Number(app.requested_amount ?? 0) * 100)
+    const { data: newAcct, error: acctError } = await admin
+      .from('loan_accounts')
+      .insert({
+        org_id: app.org_id,
+        loan_ref: app.reference,
+        application_id: app.id,
+        customer_id: app.customer_id,
+        product_id: app.loan_product_id,
+        principal: amountKobo,
+        term_months: app.requested_term_months ?? 1,
+        status: 'active',
+        amount_outstanding_kobo: amountKobo,
+        total_paid_kobo: 0,
+        created_at: new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      })
+      .select('id')
+      .maybeSingle()
+    if (acctError || !newAcct?.id) return null
+    return newAcct.id
+  }
+
   return null
 }
 
