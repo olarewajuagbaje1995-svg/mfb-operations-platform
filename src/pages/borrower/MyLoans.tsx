@@ -124,6 +124,10 @@ export default function MyLoans() {
   const [payNowSuccess, setPayNowSuccess] = useState<{ message: string; newBalanceKobo: number } | null>(null)
   const [payNowCheckoutUrl, setPayNowCheckoutUrl] = useState<string | null>(null)
   const [payNowPaymentReference, setPayNowPaymentReference] = useState<string | null>(null)
+  // Monnify's own transaction reference (MNFY|...), returned by init-repayment.
+  // Monnify's GET /api/v2/transactions/{reference} expects this, not the
+  // merchant paymentReference (REPAY-...), so we use it for verification.
+  const [payNowTransactionReference, setPayNowTransactionReference] = useState<string | null>(null)
   const [payNowAwaitingVerification, setPayNowAwaitingVerification] = useState(false)
 
   async function reload() {
@@ -400,6 +404,7 @@ export default function MyLoans() {
 
         setPayNowPaymentReference(reference)
         setPayNowCheckoutUrl(initResult.checkoutUrl ?? null)
+        setPayNowTransactionReference(initResult.transactionReference ?? null)
         setPayNowAwaitingVerification(true)
         setPayNowProcessing(false)
         return
@@ -472,8 +477,15 @@ export default function MyLoans() {
 
     try {
       // Step 1: Verify the transaction with Monnify gateway.
+      // Prefer Monnify's transactionReference (MNFY|...); fall back to the
+      // merchant paymentReference (REPAY-...) if the former isn't available.
+      const transactionRef = payNowTransactionReference ?? payNowPaymentReference
+      if (!transactionRef) {
+        setPayNowError('No payment reference to verify.')
+        return
+      }
       const verifyResult = await verifyRepayment({
-        transactionReference: payNowPaymentReference,
+        transactionReference: transactionRef,
       })
 
       if (!verifyResult.ok || verifyResult.status !== 'success') {
@@ -489,8 +501,10 @@ export default function MyLoans() {
         loanAccountId: activeLoan!.id,
         applicationId: activeLoan.applicationId ?? undefined,
       })
+      setPayNowTransactionReference(null)
     } catch (err: any) {
       setPayNowError(err.message || 'Repayment verification failed. Please try again.')
+      setPayNowTransactionReference(null)
     } finally {
       setPayNowProcessing(false)
     }
@@ -511,15 +525,22 @@ export default function MyLoans() {
       setPayNowProcessing(true)
       setPayNowError(null)
       try {
-        const verifyResult = await verifyRepayment({ transactionReference: paymentReference })
+        // Prefer Monnify's transactionReference (MNFY|...) captured when the
+        // payment was initiated; fall back to the paymentReference (REPAY-...)
+        // from the redirect URL if the former isn't available (e.g. page was
+        // refreshed after redirect).
+        const transactionRef = payNowTransactionReference ?? paymentReference
+        const verifyResult = await verifyRepayment({ transactionReference: transactionRef })
         if (!verifyResult.ok || verifyResult.status !== 'success') {
           setPayNowError(`Payment verification failed: ${verifyResult.status ?? 'unknown status'}.`)
+          setPayNowTransactionReference(null)
           return
         }
         // Monnify reports amounts in Naira; processRepayment expects kobo.
         const amountKobo = Math.round(Number(verifyResult.amount ?? 0) * 100)
         if (amountKobo <= 0) {
           setPayNowError('Could not determine the paid amount from Monnify.')
+          setPayNowTransactionReference(null)
           return
         }
         // Ensure the borrower's loans are loaded (and hence activeLoanRef is
@@ -529,6 +550,7 @@ export default function MyLoans() {
         const currentLoan = activeLoanRef.current
         if (!currentLoan?.id) {
           setPayNowError('No active loan to record the repayment against.')
+          setPayNowTransactionReference(null)
           return
         }
         await recordRepayment({
@@ -537,8 +559,10 @@ export default function MyLoans() {
           loanAccountId: currentLoan.id,
           applicationId: currentLoan.applicationId ?? undefined,
         })
+        setPayNowTransactionReference(null)
       } catch (err: any) {
         setPayNowError(err.message || 'Redirect payment verification failed.')
+        setPayNowTransactionReference(null)
       } finally {
         setPayNowProcessing(false)
       }

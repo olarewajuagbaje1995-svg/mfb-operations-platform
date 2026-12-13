@@ -55,6 +55,7 @@ export interface InitRepaymentResult {
   mode: string
   action: string
   paymentReference: string
+  transactionReference: string | null
   checkoutUrl: string | null
   raw?: unknown
 }
