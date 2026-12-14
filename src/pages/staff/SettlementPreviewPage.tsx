@@ -13,7 +13,7 @@ import { useAuth } from '@/features/auth/useAuth'
 import { fetchLoanAccounts, fetchInstallmentsByLoanAccount, type RepaymentInstallment } from '@/services/repayment/repaymentService'
 import { Alert } from '@/components/feedback'
 import { Button } from '@/components/Button'
-import { formatNaira } from '@/utils/format'
+import { formatNaira, formatNairaFromKobo } from '@/utils/format'
 
 type LoanAccountSummary = {
   id: string
@@ -116,7 +116,7 @@ export default function SettlementPreviewPage() {
                 <option value="">Choose a loan account</option>
                 {loanAccounts.map((a) => (
                   <option key={a.id} value={a.reference}>
-                    {a.reference} · {formatNaira(a.principalAmountKobo)} · {a.status}
+                    {a.reference} · {formatNairaFromKobo(a.principalAmountKobo)} · {a.status}
                   </option>
                 ))}
               </select>
@@ -181,10 +181,10 @@ export default function SettlementPreviewPage() {
                       <td className="p-3 font-mono text-xs text-navy-900">{it.installmentNumber}</td>
                       <td className="p-3 text-xs text-ink">{it.dueDate}</td>
                       <td className="p-3 text-right font-mono text-xs text-ink">
-                        {formatNaira(it.totalDueKobo)}
+                        {formatNairaFromKobo(it.totalDueKobo)}
                       </td>
                       <td className="p-3 text-right font-mono text-xs text-ink">
-                        {formatNaira(it.amountPaidKobo)}
+                        {formatNairaFromKobo(it.amountPaidKobo)}
                       </td>
                       <td className={`p-3 text-right font-mono text-xs ${
                         counts ? 'text-ink font-bold' : 'text-muted'

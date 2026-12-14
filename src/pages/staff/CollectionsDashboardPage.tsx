@@ -27,6 +27,7 @@ import { Alert } from '@/components/feedback'
 import { Button } from '@/components/Button'
 import {
   formatNaira,
+  formatNairaFromKobo,
   formatOfficerName,
   formatDate,
 } from '@/utils/format'
@@ -350,7 +351,7 @@ export default function CollectionsDashboardPage() {
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <p className="text-xs font-semibold uppercase tracking-wider">Total outstanding</p>
-          <p className="mt-1 text-2xl font-bold text-navy-900">{formatNaira(totalOutstandingKobo)}</p>
+          <p className="mt-1 text-2xl font-bold text-navy-900">{formatNairaFromKobo(totalOutstandingKobo)}</p>
           <p className="text-xs text-muted">across assigned loans</p>
         </div>
       </section>
@@ -439,7 +440,7 @@ export default function CollectionsDashboardPage() {
                       </td>
                       <td className="p-3 text-xs text-ink">{borrowerName}</td>
                       <td className="p-3 text-xs font-mono text-ink">
-                        {formatNaira(outstandingKobo)}
+                        {formatNairaFromKobo(outstandingKobo)}
                       </td>
                       <td className="p-3 text-xs text-ink">
                         {bucket ? (
@@ -588,7 +589,7 @@ export default function CollectionsDashboardPage() {
                   <option value="">Select a loan account</option>
                   {loanAccounts.map((la) => (
                     <option key={la.id} value={la.applicationId ?? ''}>
-                      {la.loanRef} · {la.borrowerName || 'Borrower'} • Outstanding {formatNaira(la.outstandingKobo)}
+                      {la.loanRef} · {la.borrowerName || 'Borrower'} • Outstanding {formatNairaFromKobo(la.outstandingKobo)}
                     </option>
                   ))}
                 </select>

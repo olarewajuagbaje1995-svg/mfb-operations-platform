@@ -9,6 +9,7 @@ const COLOURS: Record<ApplicationStatus, string> = {
   awaiting_approval: 'bg-amber-100 text-amber-800',
   approved: 'bg-emerald-100 text-emerald-800',
   ready_for_disbursement: 'bg-teal-100 text-teal-800',
+  active: 'bg-green-100 text-green-800',
   active_loan: 'bg-green-100 text-green-800',
   repayment_monitoring: 'bg-cyan-100 text-cyan-800',
   completed: 'bg-slate-200 text-slate-800',

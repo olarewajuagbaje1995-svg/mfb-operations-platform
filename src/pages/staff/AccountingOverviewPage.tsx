@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import { useAuth } from '@/features/auth/useAuth'
 import { Alert, EmptyState, Spinner } from '@/components/feedback'
 import { Button } from '@/components/Button'
-import { formatNaira, formatDate } from '@/utils/format'
+import { formatNaira, formatNairaFromKobo, formatDate } from '@/utils/format'
 import {
   fetchChartOfAccounts,
   fetchJournalEntries,
@@ -157,10 +157,10 @@ export default function AccountingOverviewPage() {
                       <td className="p-3 text-xs text-ink">{formatDate(j.transactionDate)}</td>
                       <td className="p-3 text-xs text-muted truncate max-w-xs">{j.description}</td>
                       <td className="p-3 text-right font-mono text-xs text-ink">
-                        {formatNaira(j.totalDebitKobo)}
+                        {formatNairaFromKobo(j.totalDebitKobo)}
                       </td>
                       <td className="p-3 text-right font-mono text-xs text-ink">
-                        {formatNaira(j.totalCreditKobo)}
+                        {formatNairaFromKobo(j.totalCreditKobo)}
                       </td>
                       <td className="p-3">
                         <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${statusTone(j.status)}`}>

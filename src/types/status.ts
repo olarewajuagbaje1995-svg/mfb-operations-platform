@@ -2,7 +2,7 @@
 export const APPLICATION_STATUSES = [
   'new_application', 'initial_review', 'documents_required', 'kyc_review',
   'credit_assessment', 'awaiting_approval', 'approved', 'ready_for_disbursement',
-  'active_loan', 'repayment_monitoring', 'completed', 'declined', 'cancelled',
+  'active_loan', 'active', 'repayment_monitoring', 'completed', 'declined', 'cancelled',
 ] as const
 
 export type ApplicationStatus = (typeof APPLICATION_STATUSES)[number]
@@ -17,6 +17,7 @@ export const STATUS_LABELS: Record<ApplicationStatus, string> = {
   approved: 'Approved',
   ready_for_disbursement: 'Ready for Simulated Disbursement',
   active_loan: 'Active Loan',
+  active: 'Active',
   repayment_monitoring: 'Repayment Monitoring',
   completed: 'Completed',
   declined: 'Declined',

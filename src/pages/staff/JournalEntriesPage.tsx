@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 import { useAuth } from '@/features/auth/useAuth'
 import { Alert, EmptyState, Spinner } from '@/components/feedback'
 import { Button } from '@/components/Button'
-import { formatNaira, formatDate } from '@/utils/format'
+import { formatNaira, formatNairaFromKobo, formatDate } from '@/utils/format'
 import {
   postJournalEntry,
   reverseJournalEntry,
@@ -325,8 +325,8 @@ export default function JournalEntriesPage() {
                       <td className="p-3 font-mono text-xs text-ink">{e.reference}</td>
                       <td className="p-3 text-xs text-ink">{formatDate(e.transactionDate)}</td>
                       <td className="p-3 text-xs text-muted truncate max-w-xs">{e.description}</td>
-                      <td className="p-3 text-right font-mono text-xs text-ink">{formatNaira(e.totalDebitKobo)}</td>
-                      <td className="p-3 text-right font-mono text-xs text-ink">{formatNaira(e.totalCreditKobo)}</td>
+                      <td className="p-3 text-right font-mono text-xs text-ink">{formatNairaFromKobo(e.totalDebitKobo)}</td>
+                      <td className="p-3 text-right font-mono text-xs text-ink">{formatNairaFromKobo(e.totalCreditKobo)}</td>
                       <td className="p-3">
                         <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${STATUS_COLOURS[e.status] ?? 'bg-slate-100 text-slate-600'}`}>
                           {e.status}
@@ -340,7 +340,7 @@ export default function JournalEntriesPage() {
                             const ledger = await fetchLedgerEntries(e.id)
                             window.alert(
                               `Ledger lines for ${e.reference}:\n${ledger
-                                .map((l) => `${l.accountCode}: Dr ${formatNaira(l.debitKobo)} / Cr ${formatNaira(l.creditKobo)}`)
+                                .map((l) => `${l.accountCode}: Dr ${formatNairaFromKobo(l.debitKobo)} / Cr ${formatNairaFromKobo(l.creditKobo)}`)
                                 .join('\n') || '(none)'}`
                             )
                           }}

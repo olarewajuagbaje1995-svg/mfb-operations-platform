@@ -9,7 +9,7 @@ import { useAuth } from '@/features/auth/useAuth'
 import { reverseRepayment, fetchLoanAccounts, fetchRepaymentsByLoanAccount, type RepaymentRecord } from '@/services/repayment/repaymentService'
 import { Alert } from '@/components/feedback'
 import { Button } from '@/components/Button'
-import { formatNaira, formatDate } from '@/utils/format'
+import { formatNaira, formatNairaFromKobo, formatDate } from '@/utils/format'
 
 type LoanAccountSummary = {
   id: string

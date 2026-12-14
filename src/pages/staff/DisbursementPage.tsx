@@ -16,7 +16,7 @@ import {
 } from '@/services/banking/disbursementService'
 import { Alert } from '@/components/feedback'
 import { Button } from '@/components/Button'
-import { formatNaira, formatDate } from '@/utils/format'
+import { formatNaira, formatNairaFromKobo, formatDate } from '@/utils/format'
 import { isValidBankCode, findBankByCode } from '@/services/banking/bankDirectory'
 
 type Disbursement = {
@@ -330,7 +330,7 @@ export default function DisbursementPage() {
                     <td className="p-3 font-mono text-xs text-navy-900">{d.reference}</td>
                     <td className="p-3 text-xs text-ink">{d.application_id}</td>
                     <td className="p-3 text-right font-mono text-xs text-ink">
-                      {formatNaira(d.amount_kobo)}
+                      {formatNairaFromKobo(d.amount_kobo)}
                     </td>
                     <td className="p-3 text-xs text-muted">{d.provider}</td>
                     <td className="p-3 text-xs text-ink">

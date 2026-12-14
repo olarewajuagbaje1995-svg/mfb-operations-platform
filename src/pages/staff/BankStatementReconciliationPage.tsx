@@ -7,7 +7,7 @@ import { useEffect, useState } from 'react'
 import { useAuth } from '@/features/auth/useAuth'
 import { Alert, EmptyState, Spinner } from '@/components/feedback'
 import { Button } from '@/components/Button'
-import { formatNaira, formatDate } from '@/utils/format'
+import { formatNaira, formatNairaFromKobo, formatDate } from '@/utils/format'
 import {
   createReconBatch,
   addReconLine,
@@ -386,8 +386,8 @@ export default function BankStatementReconciliationPage() {
                     <td className="p-3 font-mono text-xs text-ink">{b.reference}</td>
                     <td className="p-3 text-xs text-ink">{formatDate(b.statementDate)}</td>
                     <td className="p-3 text-xs text-muted">{b.source}</td>
-                    <td className="p-3 text-right font-mono text-xs text-ink">{formatNaira(b.openedBalanceKobo)}</td>
-                    <td className="p-3 text-right font-mono text-xs text-ink">{formatNaira(b.differenceKobo)}</td>
+                    <td className="p-3 text-right font-mono text-xs text-ink">{formatNairaFromKobo(b.openedBalanceKobo)}</td>
+                    <td className="p-3 text-right font-mono text-xs text-ink">{formatNairaFromKobo(b.differenceKobo)}</td>
                     <td className="p-3">
                       <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${STATUS_COLOURS[b.status] ?? 'bg-slate-100 text-slate-600'}`}>
                         {b.status}
@@ -418,7 +418,7 @@ export default function BankStatementReconciliationPage() {
             <div>
               <h2 className="text-lg font-bold text-navy-900">Batch {batch.reference}</h2>
               <p className="text-sm text-muted">
-                {formatDate(batch.statementDate)} · {batch.source} · {formatNaira(batch.openedBalanceKobo)} opened
+                {formatDate(batch.statementDate)} · {batch.source} · {formatNairaFromKobo(batch.openedBalanceKobo)} opened
               </p>
             </div>
             <div className="flex gap-2">
@@ -490,7 +490,7 @@ export default function BankStatementReconciliationPage() {
                           <td className="p-3 text-xs text-muted">{l.lineType === 'bank_statement' ? 'Bank' : 'Internal'}</td>
                           <td className="p-3 font-mono text-xs text-ink">{l.reference}</td>
                           <td className="p-3 text-xs text-ink">{formatDate(l.transactionDate)}</td>
-                          <td className="p-3 text-right font-mono text-xs text-ink">{formatNaira(l.amountKobo)}</td>
+                          <td className="p-3 text-right font-mono text-xs text-ink">{formatNairaFromKobo(l.amountKobo)}</td>
                           <td className="p-3">
                             <span className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ${STATUS_COLOURS[l.status] ?? 'bg-slate-100 text-slate-600'}`}>
                               {l.status}
@@ -526,7 +526,7 @@ export default function BankStatementReconciliationPage() {
                           <option value="">Select bank line</option>
                           {unmatchedBank.map((l) => (
                             <option key={l.id} value={l.id}>
-                              {l.reference} · {formatDate(l.transactionDate)} · {formatNaira(l.amountKobo)}
+                              {l.reference} · {formatDate(l.transactionDate)} · {formatNairaFromKobo(l.amountKobo)}
                             </option>
                           ))}
                         </select>
@@ -541,7 +541,7 @@ export default function BankStatementReconciliationPage() {
                           <option value="">Select internal line</option>
                           {unmatchedInternal.map((l) => (
                             <option key={l.id} value={l.id}>
-                              {l.reference} · {formatDate(l.transactionDate)} · {formatNaira(l.amountKobo)}
+                              {l.reference} · {formatDate(l.transactionDate)} · {formatNairaFromKobo(l.amountKobo)}
                             </option>
                           ))}
                         </select>
